@@ -1,0 +1,148 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { check } from '../src/check.js';
+
+// Fake project held in memory: { path: content }.
+function project(files) {
+  return {
+    read: (c) => files[c],
+    type: (c) => {
+      if (c in files) return 'file';
+      return c === '' || Object.keys(files).some((f) => f.startsWith(`${c}/`)) ? 'folder' : null;
+    },
+  };
+}
+const base = {
+  'package.json': '{"scripts":{"dev":"x","test:unit":"x"}}',
+  'src/index.js': '',
+  'docs/guide.md': '',
+  'docs/my image (1).png': '',
+  'client/package.json': '{"scripts":{"web":"x"}}',
+};
+const linesOf = (readme, options, files = {}) =>
+  check('README.md', project({ ...base, ...files, 'README.md': readme }), options).map((p) => p.line);
+const block = (...l) => ['```bash', ...l, '```'].join('\n');
+
+test('reports a missing script and lists the available ones', () => {
+  const r = check('README.md', project({ ...base, 'README.md': block('npm run start') }));
+  assert.deepEqual(r, [{
+    line: 2,
+    message: 'command "npm run start" does not exist (available: dev, test:unit)',
+  }]);
+});
+
+test('accepts existing scripts', () => {
+  assert.deepEqual(linesOf(block('$ npm run dev', 'npm run test:unit -- --watch', 'npm run --silent dev # note')), []);
+  assert.deepEqual(linesOf('Run `npm run dev`.'), []);
+});
+
+test('checks every command on a line', () => {
+  assert.deepEqual(linesOf(block('npm run dev && npm run missing')), [2]);
+  assert.deepEqual(linesOf(block('npm run dev # or npm run missing')), [2]);
+});
+
+test('skips placeholders and commands aimed at another package', () => {
+  assert.deepEqual(linesOf(block('npm run <script>', 'npm run', 'npm run # list', 'npm run x -w client', 'npm run x --prefix client')), []);
+});
+
+test('leaves options after -- to the script', () => {
+  assert.deepEqual(linesOf(block('npm run missing -- --prefix x')), [2]);
+});
+
+test('skips blocks that are not shell code', () => {
+  assert.deepEqual(linesOf('```js\nnpm run missing\n```\n\n```text\nnpm run missing\n```'), []);
+});
+
+test('follows cd', () => {
+  assert.deepEqual(linesOf(block('cd client', 'npm run web', 'cd ..', 'npm run web')), [5]);
+  assert.deepEqual(linesOf(block('git clone x', 'cd my-project', 'npm run dev')), []);
+});
+
+test('does not take names inherited from Object for scripts', () => {
+  assert.deepEqual(linesOf(block('npm run constructor')), [2]);
+});
+
+test('reports broken links and images', () => {
+  assert.deepEqual(linesOf('[a](missing.md)\n![b](docs/b.png)\n<img src="c.png">\n[d]: d.md'), [1, 2, 3, 4]);
+  assert.deepEqual(linesOf('[![badge](https://x.y/b.svg)](missing.md)'), [1]);
+});
+
+test('accepts valid links, external links and anchors', () => {
+  assert.deepEqual(linesOf('[a](docs/guide.md#x "title") [b](/src) [c](https://x.y) [d](#z) [e](mailto:a@b.c) [f](../../issues) [g](docs/my%20image%20(1).png)'), []);
+});
+
+test('reports a path in backticks only if it looks like a project file', () => {
+  assert.deepEqual(linesOf('`src/missing.js`'), [1]);
+  assert.deepEqual(linesOf('`src/index.js` `and/or` `application/json` `package.json` `github.com/a/b.git` `src/*.js`'), []);
+  assert.deepEqual(linesOf('`dist/a.js` `output/a.js`', {}, { '.gitignore': 'output/\n' }), []);
+});
+
+test('skips HTML comments and keeps line numbers right', () => {
+  assert.deepEqual(linesOf('<!--\n[a](missing.md)\n-->\n[b](missing.md)'), [4]);
+});
+
+test('resolves paths from the folder of the document', () => {
+  const p = project({ ...base, 'docs/guide.md': '[a](../src/index.js) [b](src/index.js) `src/index.js`\n`npm run dev`' });
+  assert.deepEqual(check('docs/guide.md', p).map((x) => x.message), ['file "src/index.js" not found']);
+});
+
+test('ignore option', () => {
+  assert.deepEqual(linesOf('`npm run missing` [a](missing.md)', { ignore: ['missing', 'missing.md'] }), []);
+});
+
+// False alarms found on Express, Vite and Prettier.
+const linesInDocs = (text) =>
+  check('docs/page.md', project({ ...base, 'docs/page.md': text })).map((p) => p.line);
+
+test('skips Vue attributes, which hold code', () => {
+  assert.deepEqual(linesOf('<a :href="dep.url"> <img v-bind:src="a.b">'), []);
+});
+
+test('judges `/page` links only in a README or at the root', () => {
+  assert.deepEqual(linesInDocs('[a](/team)'), []);
+  assert.deepEqual(linesOf('[a](/team)'), [1]);
+});
+
+test('accepts site links to a Markdown page', () => {
+  assert.deepEqual(linesInDocs('[a](./guide) [b](guide.html)\n[c](./missing)'), [2]);
+});
+
+test('skips a path in backticks whose first folder is unknown', () => {
+  assert.deepEqual(linesOf('`plugins/a.js` `./views/a.jade`\n`./src/missing.js`'), [2]);
+});
+
+test('checks pnpm and yarn, with or without run', () => {
+  assert.deepEqual(linesOf(block('pnpm run missing', 'yarn run missing', 'pnpm build', 'yarn build', 'yarn lint:missing')), [2, 3, 4, 5, 6]);
+  assert.deepEqual(linesOf(block('pnpm run dev', 'yarn run dev', 'pnpm dev', 'yarn dev --filter x', 'pnpm --silent dev', 'yarn test:unit')), []);
+  const p = project({ ...base, 'README.md': '`yarn build` `pnpm run build`' });
+  assert.deepEqual(check('README.md', p).map((x) => x.message.split(' (')[0]), [
+    'command "yarn build" does not exist',
+    'command "pnpm run build" does not exist',
+  ]);
+});
+
+test('skips built-in commands and installed programs', () => {
+  assert.deepEqual(linesOf(block('yarn', 'pnpm install', 'yarn add -D build', 'yarn lefthook install', 'pnpm exec build', 'yarn workspace client build', 'npm install -g pnpm')), []);
+  assert.deepEqual(linesOf(block('pnpm --filter client run missing', 'pnpm -r build', 'yarn --cwd client build', 'yarn run <script>')), []);
+});
+
+test('accepts a program from a dependency, except with pnpm run', () => {
+  const manifest = { 'package.json': '{"devDependencies":{"serve":"1"}}' };
+  assert.deepEqual(linesOf(block('yarn serve', 'yarn run serve', 'pnpm serve', 'pnpm run serve'), {}, manifest), [5]);
+});
+
+test('lets yarn find scripts with a colon in any workspace', () => {
+  const manifest = { 'package.json': '{"workspaces":["client"]}' };
+  assert.deepEqual(linesOf(block('yarn web:dev', 'yarn build', 'pnpm web:dev'), {}, manifest), [3, 4]);
+});
+
+test('lets subproject docs mention a script from the root', () => {
+  const p = project({ ...base, 'client/README.md': block('npm run web', 'npm run dev', 'npm run missing') });
+  assert.deepEqual(check('client/README.md', p).map((x) => x.line), [4]);
+  assert.deepEqual(linesOf(block('cd client', 'npm run dev')), [3]);
+});
+
+test('treats cd to an unknown folder as the project root', () => {
+  const p = project({ ...base, 'docs/guide.md': block('git clone x', 'cd my-project', 'npm run dev', 'cd client', 'npm run web', 'npm run dev') });
+  assert.deepEqual(check('docs/guide.md', p).map((x) => x.line), [7]);
+});

@@ -35,6 +35,40 @@ node /path/to/readme-verif/bin/cli.js README.md docs/guide.md
 
 To stop reporting an item, add `--ignore` followed by its name, for example `--ignore start`.
 
+## Use it on GitHub
+
+To check your README on every change, create `.github/workflows/readme.yml` in your repository:
+
+```yaml
+name: README
+
+on: [push, pull_request]
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: FrenchGuyy/readme-verif@v0.2.0
+```
+
+Mistakes are shown on the lines of the README that need fixing. Every option is optional, with one item per line:
+
+```yaml
+      - uses: FrenchGuyy/readme-verif@v0.2.0
+        with:
+          files: |
+            README.md
+            docs/guide.md
+          ignore: |
+            start
+```
+
+If your project is not at the root of the repository, add `working-directory` with its folder.
+
 ## What it checks
 
 - **Commands**: `npm run`, `pnpm run` and `yarn run`, in shell blocks and in backticks, compared with the nearest `package.json` and the one at the root.

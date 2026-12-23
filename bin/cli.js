@@ -1,6 +1,5 @@
 #!/usr/bin/env node
-import { check } from '../src/check.js';
-import { openProject } from '../src/project.js';
+import { run, summary } from '../src/run.js';
 
 const HELP = `Usage: readme-verif [files...] [--ignore name]
 
@@ -26,28 +25,19 @@ function main(args) {
     } else if (arg.startsWith('-')) {
       throw new Error(`unknown option: ${arg}`);
     } else {
-      files.push(arg.replaceAll('\\', '/').replace(/^(\.\/)+/, ''));
+      files.push(arg);
     }
   }
 
-  const project = openProject(process.cwd());
-  // Some projects spell it Readme.md or readme.md.
-  if (!files.length) files.push(project.list().find((name) => /^readme\.md$/i.test(name)) ?? 'README.md');
-
-  let total = 0;
-  for (const file of files) {
-    if (/^(\/|[a-z]:)|(^|\/)\.\.(\/|$)/i.test(file)) {
-      throw new Error(`${file}: the path must be inside the project`);
-    }
-    if (project.type(file) !== 'file') throw new Error(`file not found: ${file}`);
-    const problems = check(file, project, { ignore });
-    if (problems.length) console.log(file);
-    for (const { line, message } of problems) console.log(`  line ${line}: ${message}`);
-    if (problems.length) console.log('');
-    total += problems.length;
+  const problems = run(process.cwd(), files, ignore);
+  let current;
+  for (const { file, line, message } of problems) {
+    if (file !== current) console.log(current ? `\n${file}` : file);
+    current = file;
+    console.log(`  line ${line}: ${message}`);
   }
-  console.log(total ? `${total} problem${total > 1 ? 's' : ''} found` : 'No problems found');
-  return total ? 1 : 0;
+  console.log(`${problems.length ? '\n' : ''}${summary(problems.length)}`);
+  return problems.length ? 1 : 0;
 }
 
 try {

@@ -35,6 +35,40 @@ node /chemin/vers/readme-verif/bin/cli.js README.md docs/guide.md
 
 Pour ne pas signaler un élément, ajoutez `--ignore` suivi de son nom, par exemple `--ignore start`.
 
+## L'utiliser sur GitHub
+
+Pour vérifier votre README à chaque modification, créez `.github/workflows/readme.yml` dans votre dépôt :
+
+```yaml
+name: README
+
+on: [push, pull_request]
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: FrenchGuyy/readme-verif@v0.2.0
+```
+
+Les erreurs s'affichent sur les lignes du README à corriger. Toutes les options sont facultatives, avec un élément par ligne :
+
+```yaml
+      - uses: FrenchGuyy/readme-verif@v0.2.0
+        with:
+          files: |
+            README.md
+            docs/guide.md
+          ignore: |
+            start
+```
+
+Si votre projet n'est pas à la racine du dépôt, ajoutez `working-directory` avec son dossier.
+
 ## Ce qui est vérifié
 
 - **Les commandes** `npm run`, `pnpm run` et `yarn run`, dans les blocs de terminal et le code entre accents graves, comparées au `package.json` le plus proche et à celui de la racine.

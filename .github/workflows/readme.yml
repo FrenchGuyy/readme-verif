@@ -1,0 +1,21 @@
+name: README
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      # Runs the version of the action found in this repository.
+      - uses: ./
+        with:
+          files: |
+            README.md
+            README.fr.md

@@ -1,0 +1,20 @@
+name: readme-verif
+description: Checks that the commands and files mentioned in your README still exist.
+author: Yuu
+branding:
+  icon: check-circle
+  color: purple
+inputs:
+  files:
+    description: Markdown files to check, one per line. Defaults to the README.
+    required: false
+  ignore:
+    description: Scripts or files not to report, one per line.
+    required: false
+  working-directory:
+    description: Folder of the project, if it is not the root of the repository.
+    required: false
+    default: .
+runs:
+  using: node24
+  main: bin/action.js

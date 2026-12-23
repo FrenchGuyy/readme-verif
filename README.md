@@ -14,23 +14,20 @@ README.md
 
 It only reads files: it never runs the commands in your README.
 
-## Try it
+## Use it on your computer
 
-You need [Node.js](https://nodejs.org) 18 or later. There are no dependencies to install.
+You need [Node.js](https://nodejs.org) 18 or later and Git. In a terminal, go to the root of your project (the folder that contains its README), then run:
 
 ```bash
-npm run demo
+npx --allow-git=all github:FrenchGuyy/readme-verif#v0.2.1
 ```
 
-This checks the sample project in the [example](example) folder, whose README contains two mistakes on purpose. The command then ends with an error, which is expected.
+The `--allow-git=all` option lets npm 12 and later run a tool from GitHub.
 
-## Check another project
-
-From the root of that project, adjusting the path:
+This checks the README. To check other files, list them:
 
 ```bash
-node /path/to/readme-verif/bin/cli.js
-node /path/to/readme-verif/bin/cli.js README.md docs/guide.md
+npx --allow-git=all github:FrenchGuyy/readme-verif#v0.2.1 README.md docs/guide.md
 ```
 
 To stop reporting an item, add `--ignore` followed by its name, for example `--ignore start`.
@@ -52,13 +49,13 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-      - uses: FrenchGuyy/readme-verif@v0.2.0
+      - uses: FrenchGuyy/readme-verif@v0.2.1
 ```
 
 Mistakes are shown on the lines of the README that need fixing. Every option is optional, with one item per line:
 
 ```yaml
-      - uses: FrenchGuyy/readme-verif@v0.2.0
+      - uses: FrenchGuyy/readme-verif@v0.2.1
         with:
           files: |
             README.md
@@ -81,9 +78,19 @@ It is mainly meant for READMEs. In a tutorial, it may wrongly report commands or
 
 ## Development
 
+There are no dependencies to install. Run the tests:
+
 ```bash
 npm test
 ```
+
+Try the tool on the sample project in the [example](example) folder:
+
+```bash
+npm run demo
+```
+
+Its README contains two mistakes on purpose, so this command ends with an error.
 
 Markdown parsing is in `src/markdown.js`, and the checks are in `src/check.js`.
 

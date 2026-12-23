@@ -14,23 +14,20 @@ README.md
 
 L'outil affiche ses messages en anglais. Il lit seulement les fichiers : il n'exécute jamais les commandes du README.
 
-## Essayer
+## L'utiliser sur votre ordinateur
 
-Il faut [Node.js](https://nodejs.org) 18 ou plus récent. Il n'y a aucune dépendance à installer.
+Il faut [Node.js](https://nodejs.org) 18 ou plus récent et Git. Dans un terminal, allez à la racine de votre projet (le dossier qui contient son README), puis lancez :
 
 ```bash
-npm run demo
+npx --allow-git=all github:FrenchGuyy/readme-verif#v0.2.1
 ```
 
-Cette commande vérifie le faux projet du dossier [example](example), dont le README contient deux erreurs volontaires. L'outil signale alors un échec : c'est normal.
+L'option `--allow-git=all` permet à npm 12 et aux versions suivantes de lancer un outil depuis GitHub.
 
-## Vérifier un autre projet
-
-Depuis la racine de ce projet, en adaptant le chemin :
+Cette commande vérifie le README. Pour vérifier d'autres fichiers, indiquez-les :
 
 ```bash
-node /chemin/vers/readme-verif/bin/cli.js
-node /chemin/vers/readme-verif/bin/cli.js README.md docs/guide.md
+npx --allow-git=all github:FrenchGuyy/readme-verif#v0.2.1 README.md docs/guide.md
 ```
 
 Pour ne pas signaler un élément, ajoutez `--ignore` suivi de son nom, par exemple `--ignore start`.
@@ -52,13 +49,13 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-      - uses: FrenchGuyy/readme-verif@v0.2.0
+      - uses: FrenchGuyy/readme-verif@v0.2.1
 ```
 
 Les erreurs s'affichent sur les lignes du README à corriger. Toutes les options sont facultatives, avec un élément par ligne :
 
 ```yaml
-      - uses: FrenchGuyy/readme-verif@v0.2.0
+      - uses: FrenchGuyy/readme-verif@v0.2.1
         with:
           files: |
             README.md
@@ -81,9 +78,19 @@ L'outil est surtout fait pour le README. Dans un tutoriel, il peut signaler à t
 
 ## Développer
 
+Il n'y a aucune dépendance à installer. Lancez les tests :
+
 ```bash
 npm test
 ```
+
+Essayez l'outil sur le faux projet du dossier [example](example) :
+
+```bash
+npm run demo
+```
+
+Son README contient deux erreurs volontaires : cette commande se termine donc par une erreur.
 
 La lecture du Markdown est dans `src/markdown.js`, les vérifications dans `src/check.js`.
 

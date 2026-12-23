@@ -10,6 +10,10 @@ export function run(root, files, ignore) {
     ? files.map((file) => file.replaceAll('\\', '/').replace(/^(\.\/)+/, ''))
     : [project.list().find((name) => /^readme\.md$/i.test(name)) ?? 'README.md'];
 
+  if (!files.length && project.type(documents[0]) !== 'file') {
+    throw new Error('no README.md in this folder. Go to the root of your project, or name the files to check.');
+  }
+
   return documents.flatMap((file) => {
     if (/^(\/|[a-z]:)|(^|\/)\.\.(\/|$)/i.test(file)) {
       throw new Error(`${file}: the path must be inside the project`);

@@ -33,3 +33,9 @@ test('action: accepts lists of files and names to ignore', () => {
 test('action: fails clearly when a file is missing', () => {
   assert.deepEqual(action({ files: 'missing.md' }), { status: 2, lines: ['::error::file not found: missing.md'] });
 });
+
+test('explains what to do when the folder has no README', () => {
+  const { status, lines } = action({ 'working-directory': 'src' });
+  assert.equal(status, 2);
+  assert.match(lines[0], /^::error::no README\.md in this folder\. Go to the root of your project/);
+});

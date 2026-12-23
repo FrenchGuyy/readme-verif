@@ -1,3 +1,5 @@
+<p align="center"><img src="assets/banner.svg" alt="readme-verif dans une fenêtre Windows 98 rose : il signale une commande npm et un fichier qui n'existent plus, 2 problèmes trouvés" width="100%"></p>
+
 # readme-verif
 
 [English](README.md)

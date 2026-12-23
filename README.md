@@ -1,3 +1,5 @@
+<p align="center"><img src="assets/banner.svg" alt="readme-verif in a pink Windows 98 window: it reports a missing npm command and a missing file, 2 problems found" width="100%"></p>
+
 # readme-verif
 
 [Français](README.fr.md)

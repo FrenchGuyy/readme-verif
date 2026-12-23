@@ -6,6 +6,7 @@ import { check } from '../src/check.js';
 function project(files) {
   return {
     read: (c) => files[c],
+    list: () => [...new Set(Object.keys(files).map((f) => f.split('/')[0]))],
     type: (c) => {
       if (c in files) return 'file';
       return c === '' || Object.keys(files).some((f) => f.startsWith(`${c}/`)) ? 'folder' : null;
@@ -177,4 +178,77 @@ test('stays fast on extreme lines', () => {
   const start = performance.now();
   for (const text of ['`a ', '`npm run no` ', '<!-- ', '<!-- --> ', '` <!-- ']) linesOf(text.repeat(20_000));
   assert.ok(performance.now() - start < 5000);
+});
+
+test('after an empty line or `cd x && command`, the reader may be back at the root', () => {
+  assert.deepEqual(linesOf(block('cd client && npm run web', 'npm run dev')), []);
+  assert.deepEqual(linesOf(block('cd client', 'npm run web', '', 'npm run dev')), []);
+  assert.deepEqual(linesOf(block('cd client && npm run web', '', 'npm run web', 'npm run no')), [5]);
+  assert.deepEqual(linesOf(block('git clone x && cd x', 'npm run no')), [3]);
+});
+
+test('accepts a script from a folder named in the same section', () => {
+  assert.deepEqual(linesOf('Use `npm run web` in\n`client/` first.'), []);
+  assert.deepEqual(linesOf(`Go to \`client\`:\n\n${block('npm run web', 'npm run no')}`), [5]);
+  assert.deepEqual(linesOf('# A\nSee `client`.\n# B\n`npm run web`'), [4]);
+  assert.deepEqual(linesOf('`npm run no` in `tpl`', {}, { 'tpl/package.json': '{{ name }}' }), [1]);
+  // Even when the root has no package.json.
+  const files = { 'site/package.json': '{"scripts":{"build":"x"}}', 'README.md': '`npm run build` in `site/`, `npm run no`' };
+  assert.deepEqual(check('README.md', project(files)).map((p) => p.message), ['command "npm run no" is mentioned, but there is no package.json']);
+});
+
+test('skips files ignored by Git', () => {
+  const ignored = (rules, path, files = {}) => !linesOf(`[a](${path})`, {}, { '.gitignore': rules, ...files }).length;
+  assert.ok(ignored('*.keys', 'src/api.keys'));
+  assert.ok(ignored('/src/local.json', 'src/local.json'));
+  assert.ok(ignored('src/**/out', 'src/a/b/out/c.js'));
+  assert.ok(ignored('out/', 'src/out'));
+  assert.ok(ignored('log[0-9].t?t', 'src/log1.txt'));
+  assert.ok(ignored('', 'src/a.key', { 'src/.gitignore': '*.key' }));
+  assert.ok(ignored('', 'src/a.key', { 'src/.gitignore': '*\n!.gitignore' }));
+  assert.ok(!ignored('*.keys', 'src/api.key'));
+  assert.ok(!ignored('/local.json', 'src/local.json'));
+  assert.ok(!ignored('*.md\n!guide.md', 'src/guide.md'));
+  assert.ok(!ignored('# src\n*\n/*\n!src/', 'src/a.js'));
+});
+
+test('skips submodules, whose files live elsewhere', () => {
+  const files = { '.gitmodules': '[submodule "lib"]\n\tpath = libs/lib\n\turl = x\n', 'libs/a.js': '' };
+  assert.deepEqual(linesOf('[a](libs/lib/a.md) `libs/lib/a.js`\n[b](libs/library.md)', {}, files), [2]);
+  const p = project({ ...files, 'README.md': '`npm run dev`' });
+  assert.deepEqual(check('README.md', p), []);
+});
+
+test('skips names to replace', () => {
+  assert.deepEqual(linesOf('`docs/vX.Y.Z.md` `docs/RFC-NNNN-title.md` `docs/YYYY-MM-DD.md` `docs/your-app/a.md` `docs/.../a.md`'), []);
+  assert.deepEqual(linesOf('`docs/ANNN.md`\n`docs/yours.md`'), [1, 2]);
+});
+
+test('text in parentheses is not always a link', () => {
+  assert.deepEqual(linesOf('[a](Use `x` instead) [b](git clone x) [c]({{< ref "x" >}})\n[1]: One of `x` or `y`.'), []);
+  assert.deepEqual(linesOf('[a](no.md "Title")\n[b]( no.md )\n[c](<no no.md>)\n[d]: <no.md> "Title"'), [1, 2, 3, 4]);
+});
+
+test('ignore rules with many wildcards do not freeze the check', () => {
+  const start = performance.now();
+  const files = { '.gitignore': `${'*a'.repeat(2000)}b\n${'**/a/'.repeat(500)}b` };
+  linesOf(`[x](${'a'.repeat(5000)}) [y](${'a/'.repeat(100)}c)`, {}, files);
+  assert.ok(performance.now() - start < 5000);
+});
+
+test('a path in backticks may start from any folder above the document', () => {
+  const p = project({ 'app/api/admin/a.md': '`utils/a.js`\n`utils/no.js`\n[b](utils/a.js)', 'app/api/utils/a.js': '', 'utils/x.js': '' });
+  assert.deepEqual(check('app/api/admin/a.md', p).map((x) => x.line), [2, 3]);
+});
+
+test('skips code in the text of a link, and files the reader has to create', () => {
+  assert.deepEqual(linesOf('[Other `src/no.js` file](https://x.y) `src/no.js`\n[a] `src/no.js` [b](https://x.y)'), [1, 2]);
+  assert.deepEqual(linesOf('[Other `src/no.js` file](https://x.y)'), []);
+  assert.deepEqual(linesOf('Create `src/a.js`. Add a new file `src/b.js`. Create a page at `docs/c.md`. Copy it into your `docs/d.md`.'), []);
+  assert.deepEqual(linesOf('Create a call in `src/no.js`\nCreate it, then see `src/no.js`\n[Create](src/no.js)'), [1, 2, 3]);
+});
+
+test('without a package.json at the root, a script may come from another folder', () => {
+  const files = { 'site/package.json': '{"scripts":{"build":"x"}}', 'README.md': '`npm run build`\n`npm run no`' };
+  assert.deepEqual(check('README.md', project(files)).map((p) => p.line), [2]);
 });

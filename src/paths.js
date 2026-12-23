@@ -1,4 +1,5 @@
 // Path helpers. Every path is relative to the project root, which is ''.
+import { inSubmodule } from './git.js';
 
 // Usually generated, so missing from the repository without that being a mistake.
 export const GENERATED_FOLDERS = ['node_modules', 'dist', 'build', 'coverage'];
@@ -17,7 +18,7 @@ export function resolve(base, next) {
 
 /**
  * Follows a list of `cd` commands from a folder. Returns null when they lead
- * to a folder that is not part of the repository.
+ * to a folder whose files are not part of the repository.
  */
 export function followCds(folder, cds, project) {
   let current = folder;
@@ -30,13 +31,14 @@ export function followCds(folder, cds, project) {
     }
     // Unknown folder: usually `cd my-project` after a git clone, so the root.
     current = known ?? '';
+    if (inSubmodule(current, project)) return null;
   }
   return current;
 }
 
-/** Folders named in the same sentence as a command: "run `make html` in `docs`". */
+/** Folders named in the same section as a command: "run `make html` in `docs`". */
 export function mentionedFolders({ mentions = [] }, folder, project) {
-  return mentions
+  return [...mentions]
     .flatMap((name) => [resolve(folder, name), resolve('', name)])
     .filter((f) => f && project.type(f) === 'folder');
 }

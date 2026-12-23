@@ -1,4 +1,5 @@
 // npm, pnpm and yarn: scripts from package.json.
+import { submodules } from '../git.js';
 import { followCds, listNames, mentionedFolders, resolve } from '../paths.js';
 
 // `yarn x` runs either a script or an installed program, and we cannot always tell
@@ -47,10 +48,19 @@ export function check(item, folder, project) {
 
   let current = followCds(folder, cds, project);
   if (current === null) return null;
+  for (const mentioned of cds.length ? [] : mentionedFolders(item, folder, project)) {
+    if (hasScript(mentioned, name, project)) return null;
+  }
   // Like npm, walk up to the nearest package.json.
   while (current && !project.type(resolve(current, 'package.json'))) current = resolve(current, '..');
   const file = resolve(current, 'package.json');
-  if (!project.type(file)) return `command "${command}" is mentioned, but there is no package.json`;
+  if (!project.type(file)) {
+    // The script may come from a submodule.
+    if (submodules(project).length) return null;
+    // Or from a folder that the text does not name, such as website/.
+    if (project.list().some((other) => hasScript(other, name, project))) return null;
+    return `command "${command}" is mentioned, but there is no package.json`;
+  }
 
   const manifest = readManifest(file, project);
   const scripts = manifest.scripts ?? {};
@@ -62,11 +72,6 @@ export function check(item, folder, project) {
   // Docs in a subfolder often mention scripts meant to be run from the root.
   if (!cds.length && Object.hasOwn(root.scripts ?? {}, name)) return null;
 
-  for (const mentioned of mentionedFolders(item, folder, project)) {
-    const path = resolve(mentioned, 'package.json');
-    if (project.type(path) && Object.hasOwn(readManifest(path, project).scripts ?? {}, name)) return null;
-  }
-
   if (program === 'yarn' || short) {
     // yarn and the short form also run programs that come from dependencies.
     if ([manifest, root].some((m) => Object.hasOwn({ ...m.dependencies, ...m.devDependencies }, name))) return null;
@@ -74,6 +79,16 @@ export function check(item, folder, project) {
     if (program === 'yarn' && name.includes(':') && root.workspaces) return null;
   }
   return `command "${command}" does not exist (available: ${listNames(Object.keys(scripts))})`;
+}
+
+function hasScript(folder, name, project) {
+  const file = resolve(folder, 'package.json');
+  if (!project.type(file)) return false;
+  try {
+    return Object.hasOwn(readManifest(file, project).scripts ?? {}, name);
+  } catch {
+    return false; // a folder that is only named may hold a template
+  }
 }
 
 function readManifest(file, project) {

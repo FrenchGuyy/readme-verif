@@ -11,18 +11,20 @@ const SHELL_LANGUAGES = new Set([
  *   { type: 'link', path, line }                      the target of a link or image
  *   { type: 'code', path, line }                      a path written in backticks
  * `tool` is a key of `tools`, which may add its own properties. `cds` holds the
- * `cd` commands that come earlier in the same block, as { path, created }.
- * A command written in a sentence also has `mentions`, the other code on its line.
+ * `cd` commands that come earlier in the same block, as { path, created }. When the
+ * reader may have gone back to the first folder since, `newCds` holds the later ones.
+ * `mentions` is the set of names written as code in the same section of the document.
  */
 export function extract(text) {
   const items = [];
   const lines = text.split(/\r?\n/);
   const lastCommentEnd = lines.findLastIndex((l) => l.includes('-->'));
   let inComment = false;
+  let mentions = new Set();
   let block = null; // current code block: { fence, shell, pending, ...newBlock() }
 
   const flush = () => {
-    if (block?.pending) items.push(...findCommands(block.pending.text, block, block.pending.line));
+    if (block?.pending) items.push(...findCommands(block.pending.text, block, block.pending.line, mentions));
     if (block) block.pending = null;
   };
 
@@ -54,17 +56,19 @@ export function extract(text) {
       return;
     }
 
+    if (/^#{1,6}\s/.test(content)) mentions = new Set();
     // Take inline code out before looking for links.
     const codes = findCodes(content);
-    // A line rarely names many folders, so a few are enough.
-    const mentions = codes.slice(0, 20).map(({ code }) => code);
     let rest = '';
     let position = 0;
     for (const { code, start, end } of codes) {
-      items.push(...findCommands(code, newBlock(), line).map((item) => ({ ...item, mentions })));
-      // When the code is the text of a link, checking the link is enough.
-      const isLinkText = content[start - 1] === '[' && content.startsWith('](', end);
-      if (!isLinkText && looksLikePath(code)) items.push({ type: 'code', path: code, line });
+      // A section rarely names many folders, so the first ones are enough.
+      if (mentions.size < 50 && /^[\w@./-]+$/.test(code)) mentions.add(code);
+      items.push(...findCommands(code, newBlock(), line, mentions));
+      if (looksLikePath(code) && !isLinkText(content, start, end)
+        && !TO_CREATE.test(content.slice(Math.max(0, start - 80), start))) {
+        items.push({ type: 'code', path: code, line });
+      }
       rest += `${content.slice(position, start)} `;
       position = end;
     }
@@ -101,7 +105,16 @@ function findCodes(text) {
   return codes;
 }
 
-const newBlock = () => ({ cds: [], created: new Set(), generator: false });
+/** Tells if some code is in the text of a link. Checking the link is then enough. */
+function isLinkText(text, start, end) {
+  // A limit keeps very long lines fast.
+  const before = text.slice(Math.max(0, start - 200), start);
+  const after = text.slice(end, end + 200);
+  return before.lastIndexOf('[') > before.lastIndexOf(']') && /^[^[\]]*\]\(/.test(after);
+}
+
+// `past` counts the `cd` commands that may no longer apply.
+const newBlock = () => ({ cds: [], past: 0, created: new Set(), generator: false });
 
 /** Removes the HTML comments of a line. Returns the text, and whether a comment is still open. */
 function removeComments(text, inComment, canContinue) {
@@ -135,35 +148,48 @@ function removeComments(text, inComment, canContinue) {
   return [result + text.slice(position), false];
 }
 
+// Words before the path of a file that the reader has to create: "create a file at `x`".
+const TO_CREATE = /\b(?:(?:creat(?:e|es|ing)|add)\s+(?:(?:a|an|the|new|file)\s+)*|(?:creat(?:e|es|ing)|add)\b[^`.;,()]{0,40}(?:\sat|:)\s+|(?:installed\s+to|into\s+your)\s+)$/i;
+
 // Commands that create a new project, which `cd` then enters.
 const GENERATOR = /(?:^|\s)(?:npx|bunx|degit|(?:npm|yarn|pnpm|bun)\s+(?:create|init|dlx)|(?:ng|nest|vue|cargo|rails)\s+(?:new|create))\s/;
 
 /** Finds the commands in some text, and records each `cd` and `mkdir` in `block`. */
-function findCommands(text, block, line) {
+function findCommands(text, block, line, mentions) {
   const found = [];
+  let moved = false; // the line ends with `cd` or `mkdir`
+  const before = block.cds.length;
+  // After an empty line, or after `cd x && command`, the reader may start again from
+  // the first folder.
+  if (!text.trim()) block.past = before;
   for (const part of text.split(/&&|\|\||[;|]/)) {
     const move = part.match(/^\s*(?:[$>%]\s+)?(cd|mkdir)\s+(?:-\S+\s+)*["']?([^\s"']+)/);
     if (move) {
       const path = move[2].replace(/(.)\/+$/, '$1');
       if (move[1] === 'mkdir') block.created.add(path);
       else block.cds.push({ path, created: block.generator || block.created.has(path) });
+      moved = true;
       continue;
     }
+    moved = false;
     if (GENERATOR.test(part)) block.generator = true;
     for (const [tool, { parse }] of Object.entries(tools)) {
       for (const command of parse(part)) {
-        found.push({ type: 'command', tool, ...command, cds: [...block.cds], line });
+        const newCds = block.past ? block.cds.slice(block.past) : undefined;
+        found.push({ type: 'command', tool, ...command, cds: [...block.cds], newCds, mentions, line });
       }
     }
   }
+  if (block.cds.length > before && !moved) block.past = block.cds.length;
   return found;
 }
 
 /** Targets of links and images, in Markdown and in HTML. */
 function* findTargets(text) {
-  const link = /\]\(\s*(?:<([^>]*)>|((?:[^\s()]|\([^\s()]*\))+))/g;
+  // Only a title may follow the target: `[a](some words)` is not a link.
+  const link = /\]\(\s*(?:<([^>]*)>|((?:[^\s()]|\([^\s()]*\))+)(?=\s*\)|\s+["'(]|\s*$))/g;
   for (const m of text.matchAll(link)) yield m[1] ?? m[2];
-  const reference = text.match(/^\s{0,3}\[(?!\^)[^\]]+\]:\s*<?([^\s>]+)/);
+  const reference = text.match(/^\s{0,3}\[(?!\^)[^\]]+\]:\s*<?([^\s>]+)>?(?=\s+["'(]|\s*$)/);
   if (reference) yield reference[1];
   // Requiring a space before the attribute rules out Vue's `:href`, which holds code.
   for (const m of text.matchAll(/(?<=\s)(?:src|href)\s*=\s*["']([^"']+)["']/gi)) yield m[1];

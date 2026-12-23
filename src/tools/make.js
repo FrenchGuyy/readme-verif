@@ -22,7 +22,8 @@ export function parse(text) {
   let directory = '';
   for (let i = 0; i < words.length; i++) {
     const word = words[i];
-    if (/[<>]/.test(word)) break; // a redirection, or a placeholder such as <target>
+    // A redirection, a placeholder such as <target>, or a sentence after an arrow.
+    if (/[<>]|[^\x00-\x7F]/.test(word)) break;
     if (/^(-C|--directory)$/.test(word)) directory = words[++i] ?? '';
     else if (/^(-C|--directory=)./.test(word)) directory = word.replace(/^(-C|--directory=)/, '');
     else if (/^(-j|-l|--jobs)$/.test(word)) i += /^\d/.test(words[i + 1] ?? '') ? 1 : 0;
@@ -35,7 +36,9 @@ export function parse(text) {
   return names
     .map((name, index) => ({ name, index, directory }))
     // Paths and names with an extension are files to build, often from generated rules.
-    .filter(({ name }) => /^[A-Za-z0-9][\w+-]*$/.test(name));
+    .filter(({ name }) => /^[A-Za-z0-9][\w+-]*$/.test(name))
+    // `build-IMAGE_TYPE` shows a name to replace.
+    .filter(({ name }) => !/[a-z][-_][A-Z]{2,}(_[A-Z]+)*$/.test(name));
 }
 
 export function check(item, folder, project) {

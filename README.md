@@ -21,7 +21,7 @@ It only reads files: it never runs the commands in your README.
 You need [Node.js](https://nodejs.org) 18 or later and Git. In a terminal, go to the root of your project (the folder that contains its README), then run:
 
 ```bash
-npx --allow-git=all github:FrenchGuyy/readme-verif#v0.2.2
+npx --allow-git=all github:FrenchGuyy/readme-verif#v0.2.3
 ```
 
 The first time, npx asks if it can download the tool: answer `y`. The `--allow-git=all` option lets npm 12 and later run a tool from GitHub. It only applies to this command and does not change your npm settings.
@@ -29,19 +29,19 @@ The first time, npx asks if it can download the tool: answer `y`. The `--allow-g
 This checks the README. To check other files, list them, replacing `docs/guide.md` with your own. List only files that exist: if one is missing, the tool stops with a `file not found` error.
 
 ```bash
-npx --allow-git=all github:FrenchGuyy/readme-verif#v0.2.2 README.md docs/guide.md
+npx --allow-git=all github:FrenchGuyy/readme-verif#v0.2.3 README.md docs/guide.md
 ```
 
 It also works on instruction files for AI agents, such as `CLAUDE.md` or `AGENTS.md`. When they are out of date, they mislead the agent:
 
 ```bash
-npx --allow-git=all github:FrenchGuyy/readme-verif#v0.2.2 README.md CLAUDE.md
+npx --allow-git=all github:FrenchGuyy/readme-verif#v0.2.3 README.md CLAUDE.md
 ```
 
 To stop reporting an item, add `--ignore` followed by its name, without `npm run` or `make`. Repeat the option for each item:
 
 ```bash
-npx --allow-git=all github:FrenchGuyy/readme-verif#v0.2.2 --ignore start --ignore docs/guide.md
+npx --allow-git=all github:FrenchGuyy/readme-verif#v0.2.3 --ignore start --ignore docs/guide.md
 ```
 
 The exit code is 0 if all is well, 1 if problems were found, and 2 if the tool could not run, for example because of a missing file.
@@ -63,7 +63,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-      - uses: FrenchGuyy/readme-verif@v0.2.2
+      - uses: FrenchGuyy/readme-verif@v0.2.3
 ```
 
 Mistakes are shown on the lines of the README that need fixing.
@@ -71,7 +71,7 @@ Mistakes are shown on the lines of the README that need fixing.
 To choose the files or ignore some items, replace the last line with this block. Every option is optional, with one item per line:
 
 ```yaml
-      - uses: FrenchGuyy/readme-verif@v0.2.2
+      - uses: FrenchGuyy/readme-verif@v0.2.3
         with:
           files: |
             README.md
@@ -92,7 +92,7 @@ If your project is not at the root of the repository, add `working-directory` wi
 - **make targets**, in the same places, compared with the `Makefile`. When a target could come from generated rules or from a file that is not in the repository, nothing is reported.
 - **Files** that links and images point to, and paths in backticks that start with a folder of the project and end with an extension. Letter case matters, as it does on GitHub.
 
-It does not check web addresses, anchors (`#section`), npm's short forms (`npm test`, `npm start`), other tools such as bun, commands aimed at another folder with an option (`--prefix`, `--workspace`, `--filter`), or folders that are generated or ignored by Git.
+It does not check web addresses, anchors (`#section`), npm's short forms (`npm test`, `npm start`), other tools such as bun, commands aimed at another folder with an option (`--prefix`, `--workspace`, `--filter`), generated folders, or files that Git ignores or keeps in a submodule.
 
 It is mainly meant for READMEs and instruction files for AI agents. In a tutorial, it may wrongly report commands or files that belong to the reader's project: use `--ignore` for those.
 

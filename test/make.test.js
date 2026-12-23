@@ -6,6 +6,7 @@ import { check } from '../src/check.js';
 function project(files) {
   return {
     read: (c) => files[c],
+    list: () => [...new Set(Object.keys(files).map((f) => f.split('/')[0]))],
     type: (c) => {
       if (c in files) return 'file';
       return c === '' || Object.keys(files).some((f) => f.startsWith(`${c}/`)) ? 'folder' : null;
@@ -104,4 +105,12 @@ test('make: many wildcards do not freeze the check', () => {
   assert.deepEqual(linesOf(`\`make ${name}\``, { Makefile: `${'%a'.repeat(40)}z:\n` }), [1]);
   assert.deepEqual(linesOf(`\`make ${name}\``, { Makefile: `${'%a'.repeat(40)}:\n` }), []);
   assert.ok(performance.now() - start < 2000);
+});
+
+test('make: skips a sentence after an arrow, and names to replace', () => {
+  assert.deepEqual(linesOf(block('# make build V=1  → Dashboard at http://localhost', 'make build-IMAGE_TYPE')), []);
+});
+
+test('make: accepts a target from a folder named in the same section', () => {
+  assert.deepEqual(linesOf(`Move to the \`docs\` folder:\n\n${block('make html', 'make missing')}`), [5]);
 });

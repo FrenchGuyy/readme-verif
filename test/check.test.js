@@ -146,3 +146,35 @@ test('treats cd to an unknown folder as the project root', () => {
   const p = project({ ...base, 'docs/guide.md': block('git clone x', 'cd my-project', 'npm run dev', 'cd client', 'npm run web', 'npm run dev') });
   assert.deepEqual(check('docs/guide.md', p).map((x) => x.line), [7]);
 });
+
+test('HTML comments: only real ones hide text', () => {
+  assert.deepEqual(linesOf('a <!-- `npm run no` --> `npm run no`\n<!--\n`npm run no`\n--> `npm run no`'), [1, 4]);
+  assert.deepEqual(linesOf('Write `<!-- x` here.\n`npm run no`\n`-->`'), [2]);
+  assert.deepEqual(linesOf(block('echo "<!-- x"', 'npm run no')), [3]);
+  assert.deepEqual(linesOf('An open <!-- mark\n`npm run no`'), [2]);
+});
+
+test('a project made by a generator is not this one', () => {
+  assert.deepEqual(linesOf(block('npx sv create my-app', 'cd my-app', 'npm run no')), []);
+  assert.deepEqual(linesOf(block('git clone x', 'cd my-app', 'npm run no')), [4]);
+});
+
+test('accepts a script from a folder named in the same sentence', () => {
+  assert.deepEqual(linesOf('Run `npm run web` in `client`.'), []);
+  assert.deepEqual(linesOf('Run `npm run no` in `client`.'), [1]);
+});
+
+test('reads a package.json with an invisible mark, or without an object', () => {
+  assert.deepEqual(linesOf('`npm run dev`', {}, { 'package.json': '\ufeff{"scripts":{"dev":"x"}}' }), []);
+  assert.deepEqual(linesOf('`npm run dev`', {}, { 'package.json': 'null' }), [1]);
+});
+
+test('versions are not files', () => {
+  assert.deepEqual(linesOf('Tags such as `src/v1.x.x` or `src/v2.x`.'), []);
+});
+
+test('stays fast on extreme lines', () => {
+  const start = performance.now();
+  for (const text of ['`a ', '`npm run no` ', '<!-- ', '<!-- --> ', '` <!-- ']) linesOf(text.repeat(20_000));
+  assert.ok(performance.now() - start < 5000);
+});

@@ -19,7 +19,7 @@ It only reads files: it never runs the commands in your README.
 You need [Node.js](https://nodejs.org) 18 or later and Git. In a terminal, go to the root of your project (the folder that contains its README), then run:
 
 ```bash
-npx --allow-git=all github:FrenchGuyy/readme-verif#v0.2.1
+npx --allow-git=all github:FrenchGuyy/readme-verif#v0.2.2
 ```
 
 The `--allow-git=all` option lets npm 12 and later run a tool from GitHub.
@@ -27,7 +27,7 @@ The `--allow-git=all` option lets npm 12 and later run a tool from GitHub.
 This checks the README. To check other files, list them:
 
 ```bash
-npx --allow-git=all github:FrenchGuyy/readme-verif#v0.2.1 README.md docs/guide.md
+npx --allow-git=all github:FrenchGuyy/readme-verif#v0.2.2 README.md docs/guide.md
 ```
 
 To stop reporting an item, add `--ignore` followed by its name, for example `--ignore start`.
@@ -49,13 +49,13 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-      - uses: FrenchGuyy/readme-verif@v0.2.1
+      - uses: FrenchGuyy/readme-verif@v0.2.2
 ```
 
 Mistakes are shown on the lines of the README that need fixing. Every option is optional, with one item per line:
 
 ```yaml
-      - uses: FrenchGuyy/readme-verif@v0.2.1
+      - uses: FrenchGuyy/readme-verif@v0.2.2
         with:
           files: |
             README.md
@@ -68,8 +68,9 @@ If your project is not at the root of the repository, add `working-directory` wi
 
 ## What it checks
 
-- **Commands**: `npm run`, `pnpm run` and `yarn run`, in shell blocks and in backticks, compared with the nearest `package.json` and the one at the root.
+- **JavaScript commands**: `npm run`, `pnpm run` and `yarn run`, in shell blocks and in backticks, compared with the nearest `package.json` and the one at the root.
 - **Short forms** with pnpm and yarn, only for common names (`start`, `dev`, `build`, `test`...) or names that contain a colon. Other names may refer to an installed program, so they are not reported.
+- **make targets**, in the same places, compared with the `Makefile`. When a target could come from generated rules or from a file that is not in the repository, nothing is reported.
 - **Files** that links and images point to, and paths in backticks that start with a folder of the project and end with an extension. Letter case matters, as it does on GitHub.
 
 It does not check web addresses, anchors (`#section`), npm's short forms (`npm test`, `npm start`), other tools such as bun, commands aimed at another folder with an option (`--prefix`, `--workspace`, `--filter`), or folders that are generated or ignored by Git.
@@ -92,7 +93,7 @@ npm run demo
 
 Its README contains two mistakes on purpose, so this command ends with an error.
 
-Markdown parsing is in `src/markdown.js`, and the checks are in `src/check.js`.
+Markdown parsing is in `src/markdown.js`, and file checks are in `src/check.js`. Each tool has its own file in `src/tools`: to add another one, start with `src/tools/index.js`.
 
 ## License
 

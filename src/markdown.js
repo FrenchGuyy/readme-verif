@@ -1,4 +1,5 @@
 // Reads Markdown text and extracts the commands and paths it mentions.
+import { tools } from './tools/index.js';
 
 const SHELL_LANGUAGES = new Set([
   '', 'sh', 'bash', 'zsh', 'shell', 'console', 'shell-session', 'terminal', 'powershell', 'cmd', 'bat',
@@ -6,91 +7,156 @@ const SHELL_LANGUAGES = new Set([
 
 /**
  * Returns the list of items to check:
- *   { type: 'script', tool, short, name, cds, line }   a command such as `npm run name`
- *   { type: 'link', path, line }                       the target of a link or image
- *   { type: 'code', path, line }                       a path written in backticks
- * `cds` holds the `cd folder` commands that come earlier in the same block.
+ *   { type: 'command', tool, name, cds, line, ... }   a command such as `npm run name`
+ *   { type: 'link', path, line }                      the target of a link or image
+ *   { type: 'code', path, line }                      a path written in backticks
+ * `tool` is a key of `tools`, which may add its own properties. `cds` holds the
+ * `cd` commands that come earlier in the same block, as { path, created }.
+ * A command written in a sentence also has `mentions`, the other code on its line.
  */
 export function extract(text) {
   const items = [];
-  let block = null; // current code block: { fence, shell, cds }
+  const lines = text.split(/\r?\n/);
+  const lastCommentEnd = lines.findLastIndex((l) => l.includes('-->'));
+  let inComment = false;
+  let block = null; // current code block: { fence, shell, pending, ...newBlock() }
 
-  // Blank out HTML comments, keeping line breaks so line numbers stay right.
-  const withoutComments = text.replace(/<!--[\s\S]*?-->/g, (c) => c.replace(/[^\n]/g, ' '));
+  const flush = () => {
+    if (block?.pending) items.push(...findCommands(block.pending.text, block, block.pending.line));
+    if (block) block.pending = null;
+  };
 
-  withoutComments.split(/\r?\n/).forEach((content, index) => {
+  lines.forEach((raw, index) => {
     const line = index + 1;
+    let content = raw;
+    if (!block) [content, inComment] = removeComments(raw, inComment, index < lastCommentEnd);
     const fence = content.match(/^[\s>]*(?:(?:[-*+]|\d+[.)])\s+)?(`{3,}|~{3,})\s*([^`]*)$/);
 
     if (block) {
       const closes = fence && fence[2].trim() === ''
         && fence[1][0] === block.fence[0] && fence[1].length >= block.fence.length;
-      if (closes) block = null;
-      else if (block.shell) items.push(...findCommands(content, block.cds, line));
+      if (closes) {
+        flush();
+        block = null;
+      } else if (block.shell) {
+        // Join a command split over several lines, and report it on its first line.
+        const command = block.quoted ? content.replace(/^[\s>]*>\s?/, '') : content;
+        block.pending ??= { text: '', line };
+        block.pending.text += command.replace(/\\\s*$/, ' ');
+        if (!/\\\s*$/.test(command)) flush();
+      }
       return;
     }
     if (fence) {
       const language = fence[2].trim().split(/[\s{]/)[0].toLowerCase();
-      block = { fence: fence[1], shell: SHELL_LANGUAGES.has(language), cds: [] };
+      const quoted = /^\s*>/.test(content);
+      block = { fence: fence[1], shell: SHELL_LANGUAGES.has(language), quoted, pending: null, ...newBlock() };
       return;
     }
 
     // Take inline code out before looking for links.
-    const rest = content.replace(/(`+)(.+?)\1(?!`)/g, (_, __, code) => {
-      items.push(...findCommands(code, [], line));
-      if (looksLikePath(code.trim())) {
-        items.push({ type: 'code', path: code.trim(), line });
-      }
-      return ' ';
-    });
+    const codes = findCodes(content);
+    // A line rarely names many folders, so a few are enough.
+    const mentions = codes.slice(0, 20).map(({ code }) => code);
+    let rest = '';
+    let position = 0;
+    for (const { code, start, end } of codes) {
+      items.push(...findCommands(code, newBlock(), line).map((item) => ({ ...item, mentions })));
+      // When the code is the text of a link, checking the link is enough.
+      const isLinkText = content[start - 1] === '[' && content.startsWith('](', end);
+      if (!isLinkText && looksLikePath(code)) items.push({ type: 'code', path: code, line });
+      rest += `${content.slice(position, start)} `;
+      position = end;
+    }
+    rest += content.slice(position);
     for (const target of findTargets(rest)) {
       const path = toLocalPath(target);
       if (path) items.push({ type: 'link', path, line });
     }
   });
+  flush();
   return items;
 }
 
-/** Finds the npm, pnpm and yarn commands in some text, and records each `cd` in `cds`. */
-function findCommands(text, cds, line) {
-  const found = [];
-  for (const part of text.split(/&&|\|\||[;|]/)) {
-    const cd = part.match(/^\s*(?:[$>%]\s+)?cd\s+["']?([^\s"']+)/);
-    if (cd) {
-      cds.push(cd[1]);
+/** Finds the inline code of a line, which starts and ends with the same number of backticks. */
+function findCodes(text) {
+  const marks = [...text.matchAll(/`+/g)];
+  // For each mark, the next one of the same length. A regular expression would be
+  // very slow on a line full of backticks.
+  const next = [];
+  const latest = new Map();
+  for (let i = marks.length - 1; i >= 0; i--) {
+    next[i] = latest.get(marks[i][0].length);
+    latest.set(marks[i][0].length, i);
+  }
+  const codes = [];
+  for (let i = 0; i < marks.length; i++) {
+    if (next[i] === undefined) continue;
+    const start = marks[i].index;
+    const last = marks[next[i]];
+    const size = last[0].length;
+    codes.push({ code: text.slice(start + size, last.index).trim(), start, end: last.index + size });
+    i = next[i];
+  }
+  return codes;
+}
+
+const newBlock = () => ({ cds: [], created: new Set(), generator: false });
+
+/** Removes the HTML comments of a line. Returns the text, and whether a comment is still open. */
+function removeComments(text, inComment, canContinue) {
+  if (!inComment && !text.includes('<!--')) return [text, false];
+  let result = '';
+  let position = 0;
+  if (inComment) {
+    const end = text.indexOf('-->');
+    if (end === -1) return ['', true];
+    position = end + 3;
+  }
+  const codes = findCodes(text);
+  let c = 0;
+  let search = position;
+  for (;;) {
+    const start = text.indexOf('<!--', search);
+    if (start === -1) break;
+    // Skip over inline code, which may show a comment.
+    while (c < codes.length && codes[c].end <= start) c++;
+    if (codes[c]?.start < start && codes[c].start >= position) {
+      search = codes[c].end;
       continue;
     }
-    for (const m of part.matchAll(/(?<![\w.@\/-])(npm|pnpm|yarn)\s+([^#]*?)(?=\s(?:npm|pnpm|yarn)\s|#|$)/g)) {
-      const script = parseScript(m[1], m[2].trim().split(/\s+/));
-      if (script) found.push({ type: 'script', ...script, cds: [...cds], line });
+    const end = text.indexOf('-->', start + 4);
+    if (end === -1 && !canContinue) break;
+    result += text.slice(position, start);
+    if (end === -1) return [result, true];
+    position = end + 3;
+    search = position;
+  }
+  return [result + text.slice(position), false];
+}
+
+// Commands that create a new project, which `cd` then enters.
+const GENERATOR = /(?:^|\s)(?:npx|bunx|degit|(?:npm|yarn|pnpm|bun)\s+(?:create|init|dlx)|(?:ng|nest|vue|cargo|rails)\s+(?:new|create))\s/;
+
+/** Finds the commands in some text, and records each `cd` and `mkdir` in `block`. */
+function findCommands(text, block, line) {
+  const found = [];
+  for (const part of text.split(/&&|\|\||[;|]/)) {
+    const move = part.match(/^\s*(?:[$>%]\s+)?(cd|mkdir)\s+(?:-\S+\s+)*["']?([^\s"']+)/);
+    if (move) {
+      const path = move[2].replace(/(.)\/+$/, '$1');
+      if (move[1] === 'mkdir') block.created.add(path);
+      else block.cds.push({ path, created: block.generator || block.created.has(path) });
+      continue;
+    }
+    if (GENERATOR.test(part)) block.generator = true;
+    for (const [tool, { parse }] of Object.entries(tools)) {
+      for (const command of parse(part)) {
+        found.push({ type: 'command', tool, ...command, cds: [...block.cds], line });
+      }
     }
   }
   return found;
-}
-
-/**
- * Recognizes `npm run x`, `pnpm run x`, `yarn run x` and the short forms
- * `pnpm x` and `yarn x`. Returns { tool, short, name }, or null.
- */
-function parseScript(tool, words) {
-  // Options before the name. With pnpm and yarn they often select another package
-  // (--filter, -r, --cwd...), so --silent is the only one we can safely skip over.
-  let short = true;
-  let i = 0;
-  for (; i < words.length; i++) {
-    if (short && /^(run|run-script)$/.test(words[i])) short = false;
-    else if (!words[i].startsWith('-')) break;
-    else if (tool !== 'npm' && !/^(--silent|-s)$/.test(words[i])) return null;
-  }
-  if (tool === 'npm') {
-    if (short) return null;
-    // npm also accepts its own options after the name, up to `--`.
-    const end = words.includes('--') ? words.indexOf('--') : words.length;
-    if (words.slice(0, end).some((o) => /^(-w|-ws|-C|--(workspaces?|prefix|if-present)(=.*)?)$/.test(o))) return null;
-  }
-  const name = (words[i] ?? '').replace(/^["'`]+|["'`.,:!?)\]]+$/g, '');
-  // Any other character means a placeholder, such as <script>.
-  return /^[\w:.@\/-]+$/.test(name) ? { tool, short, name } : null;
 }
 
 /** Targets of links and images, in Markdown and in HTML. */
@@ -118,5 +184,6 @@ function toLocalPath(target) {
 function looksLikePath(code) {
   return /^(\.{1,2}\/)*[\w.-]+(\/[\w.-]+)*\.[a-z][a-z\d]{0,9}$/i.test(code)
     && code.includes('/')
+    && !/\d(\.x)+$/i.test(code) // a version, such as api/v1.x.x
     && !/^(www\.|[\w-]+(\.[\w-]+)*\.(com|org|net|io|dev|fr|app|ai|co)\/)/i.test(code);
 }

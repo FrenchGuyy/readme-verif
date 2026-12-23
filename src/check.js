@@ -1,15 +1,7 @@
 // Compares what the documentation says with what the project contains.
 import { extract } from './markdown.js';
-
-// Usually generated, so missing from the repository without that being a mistake.
-const GENERATED_FOLDERS = ['node_modules', 'dist', 'build', 'coverage'];
-
-// `yarn x` runs either a script or an installed program, and we cannot always tell
-// which. So this form is only reported for names that are usually scripts.
-const COMMON_SCRIPTS = new Set([
-  'start', 'dev', 'develop', 'build', 'test', 'lint', 'format', 'fix', 'check',
-  'typecheck', 'type-check', 'watch', 'serve', 'preview', 'clean', 'docs', 'coverage', 'e2e',
-]);
+import { GENERATED_FOLDERS, resolve } from './paths.js';
+import { tools } from './tools/index.js';
 
 /**
  * Checks one document. `project` gives access to the files (see project.js).
@@ -22,56 +14,12 @@ export function check(document, project, { ignore = [] } = {}) {
 
   for (const item of extract(project.read(document))) {
     if (ignore.includes(item.name ?? item.path)) continue;
-    const message = item.type === 'script'
-      ? checkScript(item, folder, project)
+    const message = item.type === 'command'
+      ? tools[item.tool].check(item, folder, project)
       : checkPath(item, document, folder, project, generated);
     if (message) problems.set(`${item.line} ${message}`, { line: item.line, message });
   }
   return [...problems.values()].sort((a, b) => a.line - b.line);
-}
-
-function checkScript({ tool, short, name, cds }, folder, project) {
-  if (short && !COMMON_SCRIPTS.has(name) && !name.includes(':')) return null;
-  const command = `${tool} ${short ? '' : 'run '}${name}`;
-
-  let current = folder;
-  for (const cd of cds) {
-    // Unknown folder: usually `cd my-project` after a git clone, so the root.
-    current = [resolve(current, cd), resolve('', cd)]
-      .find((f) => f !== null && project.type(f) === 'folder') ?? '';
-  }
-  // Like npm, walk up to the nearest package.json.
-  while (current && !project.type(resolve(current, 'package.json'))) current = resolve(current, '..');
-  const file = resolve(current, 'package.json');
-  if (!project.type(file)) return `command "${command}" is mentioned, but there is no package.json`;
-
-  const manifest = readManifest(file, project);
-  const scripts = manifest.scripts ?? {};
-  if (Object.hasOwn(scripts, name) || name === 'env' || name === 'restart') return null;
-  // npm provides a default `start` script when server.js exists.
-  if (name === 'start' && project.type(resolve(current, 'server.js'))) return null;
-
-  const root = project.type('package.json') ? readManifest('package.json', project) : {};
-  // Docs in a subfolder often mention scripts meant to be run from the root.
-  if (!cds.length && Object.hasOwn(root.scripts ?? {}, name)) return null;
-
-  if (tool === 'yarn' || short) {
-    // yarn and the short form also run programs that come from dependencies.
-    if ([manifest, root].some((m) => Object.hasOwn({ ...m.dependencies, ...m.devDependencies }, name))) return null;
-    // yarn finds a script whose name contains a colon in any workspace.
-    if (tool === 'yarn' && name.includes(':') && root.workspaces) return null;
-  }
-
-  const available = Object.keys(scripts).join(', ') || 'none';
-  return `command "${command}" does not exist (available: ${available})`;
-}
-
-function readManifest(file, project) {
-  try {
-    return JSON.parse(project.read(file));
-  } catch {
-    throw new Error(`${file} is not valid JSON`);
-  }
 }
 
 function checkPath({ type, path }, document, folder, project, generated) {
@@ -110,16 +58,4 @@ function gitignoredNames(project) {
   return project.read('.gitignore').split(/\r?\n/)
     .map((l) => l.trim().replace(/^\/|\/$/g, ''))
     .filter((l) => /^[\w.-]+$/.test(l));
-}
-
-/** Joins two paths relative to the project root. Returns null when leaving it. */
-function resolve(base, next) {
-  const parts = base ? base.split('/') : [];
-  for (const part of next.split('/')) {
-    if (part === '' || part === '.') continue;
-    if (part !== '..') parts.push(part);
-    else if (parts.length) parts.pop();
-    else return null;
-  }
-  return parts.join('/');
 }

@@ -19,7 +19,7 @@ L'outil affiche ses messages en anglais. Il lit seulement les fichiers : il n'ex
 Il faut [Node.js](https://nodejs.org) 18 ou plus récent et Git. Dans un terminal, allez à la racine de votre projet (le dossier qui contient son README), puis lancez :
 
 ```bash
-npx --allow-git=all github:FrenchGuyy/readme-verif#v0.2.1
+npx --allow-git=all github:FrenchGuyy/readme-verif#v0.2.2
 ```
 
 L'option `--allow-git=all` permet à npm 12 et aux versions suivantes de lancer un outil depuis GitHub.
@@ -27,7 +27,7 @@ L'option `--allow-git=all` permet à npm 12 et aux versions suivantes de lancer 
 Cette commande vérifie le README. Pour vérifier d'autres fichiers, indiquez-les :
 
 ```bash
-npx --allow-git=all github:FrenchGuyy/readme-verif#v0.2.1 README.md docs/guide.md
+npx --allow-git=all github:FrenchGuyy/readme-verif#v0.2.2 README.md docs/guide.md
 ```
 
 Pour ne pas signaler un élément, ajoutez `--ignore` suivi de son nom, par exemple `--ignore start`.
@@ -49,13 +49,13 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-      - uses: FrenchGuyy/readme-verif@v0.2.1
+      - uses: FrenchGuyy/readme-verif@v0.2.2
 ```
 
 Les erreurs s'affichent sur les lignes du README à corriger. Toutes les options sont facultatives, avec un élément par ligne :
 
 ```yaml
-      - uses: FrenchGuyy/readme-verif@v0.2.1
+      - uses: FrenchGuyy/readme-verif@v0.2.2
         with:
           files: |
             README.md
@@ -68,8 +68,9 @@ Si votre projet n'est pas à la racine du dépôt, ajoutez `working-directory` a
 
 ## Ce qui est vérifié
 
-- **Les commandes** `npm run`, `pnpm run` et `yarn run`, dans les blocs de terminal et le code entre accents graves, comparées au `package.json` le plus proche et à celui de la racine.
+- **Les commandes JavaScript** `npm run`, `pnpm run` et `yarn run`, dans les blocs de terminal et le code entre accents graves, comparées au `package.json` le plus proche et à celui de la racine.
 - **Leurs formes courtes** avec pnpm et yarn, seulement pour les noms habituels (`start`, `dev`, `build`, `test`…) ou qui contiennent « : ». Les autres noms peuvent désigner un programme installé et ne sont pas signalés.
+- **Les cibles make**, aux mêmes endroits, comparées au `Makefile`. Quand une cible peut venir de règles générées ou d'un fichier absent du dépôt, rien n'est signalé.
 - **Les fichiers** visés par les liens et les images, et les chemins entre accents graves qui commencent par un dossier du projet et finissent par une extension. Les majuscules comptent, comme sur GitHub.
 
 Ne sont pas vérifiés : les adresses web, les ancres (`#section`), les formes courtes de npm (`npm test`, `npm start`), les autres outils comme bun, les commandes visant un autre dossier par une option (`--prefix`, `--workspace`, `--filter`), et les dossiers générés ou ignorés par Git.
@@ -92,7 +93,7 @@ npm run demo
 
 Son README contient deux erreurs volontaires : cette commande se termine donc par une erreur.
 
-La lecture du Markdown est dans `src/markdown.js`, les vérifications dans `src/check.js`.
+La lecture du Markdown est dans `src/markdown.js`, la vérification des fichiers dans `src/check.js`. Chaque outil a son propre fichier dans `src/tools` : pour en ajouter un, commencez par `src/tools/index.js`.
 
 ## Licence
 

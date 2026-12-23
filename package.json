@@ -1,8 +1,8 @@
 {
   "name": "readme-verif",
-  "version": "0.2.1",
-  "description": "Checks that the npm, pnpm and yarn commands and the files mentioned in a README still exist.",
-  "keywords": ["readme", "documentation", "markdown", "linter", "cli", "broken-links"],
+  "version": "0.2.2",
+  "description": "Checks that the npm, pnpm, yarn and make commands and the files mentioned in a README still exist.",
+  "keywords": ["readme", "documentation", "markdown", "linter", "cli", "makefile", "broken-links"],
   "homepage": "https://github.com/FrenchGuyy/readme-verif#readme",
   "bugs": "https://github.com/FrenchGuyy/readme-verif/issues",
   "repository": {

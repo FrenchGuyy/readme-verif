@@ -32,6 +32,14 @@ Cette commande vérifie le README. Pour vérifier d'autres fichiers, indiquez-le
 npx --allow-git=all github:FrenchGuyy/readme-verif#v0.2.2 README.md docs/guide.md
 ```
 
+L'outil marche aussi avec les fichiers d'instructions pour agents IA, comme `CLAUDE.md` ou `AGENTS.md`. Quand ils ne sont plus à jour, ils induisent l'agent en erreur :
+
+```bash
+npx --allow-git=all github:FrenchGuyy/readme-verif#v0.2.2 README.md CLAUDE.md
+```
+
+Indiquez seulement des fichiers présents : s'il en manque un, l'outil s'arrête avec une erreur `file not found` (code 2).
+
 Pour ne pas signaler un élément, ajoutez `--ignore` suivi de son nom, par exemple `--ignore start`.
 
 ## L'utiliser sur GitHub
@@ -62,9 +70,12 @@ Les erreurs s'affichent sur les lignes du README à corriger. Toutes les options
           files: |
             README.md
             docs/guide.md
+            CLAUDE.md
           ignore: |
             start
 ```
+
+Ici aussi, indiquez seulement des fichiers présents dans votre dépôt, sinon la vérification échoue.
 
 Si votre projet n'est pas à la racine du dépôt, ajoutez `working-directory` avec son dossier.
 
@@ -77,7 +88,7 @@ Si votre projet n'est pas à la racine du dépôt, ajoutez `working-directory` a
 
 Ne sont pas vérifiés : les adresses web, les ancres (`#section`), les formes courtes de npm (`npm test`, `npm start`), les autres outils comme bun, les commandes visant un autre dossier par une option (`--prefix`, `--workspace`, `--filter`), et les dossiers générés ou ignorés par Git.
 
-L'outil est surtout fait pour le README. Dans un tutoriel, il peut signaler à tort des commandes ou des fichiers qui concernent le projet du lecteur : utilisez alors `--ignore`.
+L'outil est surtout fait pour le README et les fichiers d'instructions pour agents IA. Dans un tutoriel, il peut signaler à tort des commandes ou des fichiers qui concernent le projet du lecteur : utilisez alors `--ignore`.
 
 ## Développer
 

@@ -32,6 +32,14 @@ This checks the README. To check other files, list them:
 npx --allow-git=all github:FrenchGuyy/readme-verif#v0.2.2 README.md docs/guide.md
 ```
 
+It also works on instruction files for AI agents, such as `CLAUDE.md` or `AGENTS.md`. When they are out of date, they mislead the agent:
+
+```bash
+npx --allow-git=all github:FrenchGuyy/readme-verif#v0.2.2 README.md CLAUDE.md
+```
+
+List only files that exist: if one is missing, the tool stops with a `file not found` error (exit code 2).
+
 To stop reporting an item, add `--ignore` followed by its name, for example `--ignore start`.
 
 ## Use it on GitHub
@@ -62,9 +70,12 @@ Mistakes are shown on the lines of the README that need fixing. Every option is 
           files: |
             README.md
             docs/guide.md
+            CLAUDE.md
           ignore: |
             start
 ```
+
+Here too, list only files that exist in your repository, or the check fails.
 
 If your project is not at the root of the repository, add `working-directory` with its folder.
 
@@ -77,7 +88,7 @@ If your project is not at the root of the repository, add `working-directory` wi
 
 It does not check web addresses, anchors (`#section`), npm's short forms (`npm test`, `npm start`), other tools such as bun, commands aimed at another folder with an option (`--prefix`, `--workspace`, `--filter`), or folders that are generated or ignored by Git.
 
-It is mainly meant for READMEs. In a tutorial, it may wrongly report commands or files that belong to the reader's project: use `--ignore` for those.
+It is mainly meant for READMEs and instruction files for AI agents. In a tutorial, it may wrongly report commands or files that belong to the reader's project: use `--ignore` for those.
 
 ## Development
 

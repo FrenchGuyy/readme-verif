@@ -24,9 +24,9 @@ You need [Node.js](https://nodejs.org) 18 or later and Git. In a terminal, go to
 npx --allow-git=all github:FrenchGuyy/readme-verif#v0.2.2
 ```
 
-The `--allow-git=all` option lets npm 12 and later run a tool from GitHub.
+The first time, npx asks if it can download the tool: answer `y`. The `--allow-git=all` option lets npm 12 and later run a tool from GitHub. It only applies to this command and does not change your npm settings.
 
-This checks the README. To check other files, list them:
+This checks the README. To check other files, list them, replacing `docs/guide.md` with your own. List only files that exist: if one is missing, the tool stops with a `file not found` error.
 
 ```bash
 npx --allow-git=all github:FrenchGuyy/readme-verif#v0.2.2 README.md docs/guide.md
@@ -38,9 +38,13 @@ It also works on instruction files for AI agents, such as `CLAUDE.md` or `AGENTS
 npx --allow-git=all github:FrenchGuyy/readme-verif#v0.2.2 README.md CLAUDE.md
 ```
 
-List only files that exist: if one is missing, the tool stops with a `file not found` error (exit code 2).
+To stop reporting an item, add `--ignore` followed by its name, without `npm run` or `make`. Repeat the option for each item:
 
-To stop reporting an item, add `--ignore` followed by its name, for example `--ignore start`.
+```bash
+npx --allow-git=all github:FrenchGuyy/readme-verif#v0.2.2 --ignore start --ignore docs/guide.md
+```
+
+The exit code is 0 if all is well, 1 if problems were found, and 2 if the tool could not run, for example because of a missing file.
 
 ## Use it on GitHub
 
@@ -62,7 +66,9 @@ jobs:
       - uses: FrenchGuyy/readme-verif@v0.2.2
 ```
 
-Mistakes are shown on the lines of the README that need fixing. Every option is optional, with one item per line:
+Mistakes are shown on the lines of the README that need fixing.
+
+To choose the files or ignore some items, replace the last line with this block. Every option is optional, with one item per line:
 
 ```yaml
       - uses: FrenchGuyy/readme-verif@v0.2.2

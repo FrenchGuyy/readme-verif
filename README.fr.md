@@ -24,9 +24,9 @@ Il faut [Node.js](https://nodejs.org) 18 ou plus récent et Git. Dans un termina
 npx --allow-git=all github:FrenchGuyy/readme-verif#v0.2.2
 ```
 
-L'option `--allow-git=all` permet à npm 12 et aux versions suivantes de lancer un outil depuis GitHub.
+La première fois, npx demande s'il peut télécharger l'outil : répondez `y`. L'option `--allow-git=all` permet à npm 12 et aux versions suivantes de lancer un outil depuis GitHub. Elle ne vaut que pour cette commande et ne change pas vos réglages npm.
 
-Cette commande vérifie le README. Pour vérifier d'autres fichiers, indiquez-les :
+Cette commande vérifie le README. Pour vérifier d'autres fichiers, indiquez-les, en remplaçant `docs/guide.md` par les vôtres. Indiquez seulement des fichiers présents : s'il en manque un, l'outil s'arrête avec une erreur `file not found`.
 
 ```bash
 npx --allow-git=all github:FrenchGuyy/readme-verif#v0.2.2 README.md docs/guide.md
@@ -38,9 +38,13 @@ L'outil marche aussi avec les fichiers d'instructions pour agents IA, comme `CLA
 npx --allow-git=all github:FrenchGuyy/readme-verif#v0.2.2 README.md CLAUDE.md
 ```
 
-Indiquez seulement des fichiers présents : s'il en manque un, l'outil s'arrête avec une erreur `file not found` (code 2).
+Pour ne pas signaler un élément, ajoutez `--ignore` suivi de son nom, sans `npm run` ni `make`. Répétez l'option pour chaque élément :
 
-Pour ne pas signaler un élément, ajoutez `--ignore` suivi de son nom, par exemple `--ignore start`.
+```bash
+npx --allow-git=all github:FrenchGuyy/readme-verif#v0.2.2 --ignore start --ignore docs/guide.md
+```
+
+Le code de sortie est 0 si tout va bien, 1 si des problèmes ont été trouvés, et 2 si l'outil n'a pas pu travailler, par exemple à cause d'un fichier absent.
 
 ## L'utiliser sur GitHub
 
@@ -62,7 +66,9 @@ jobs:
       - uses: FrenchGuyy/readme-verif@v0.2.2
 ```
 
-Les erreurs s'affichent sur les lignes du README à corriger. Toutes les options sont facultatives, avec un élément par ligne :
+Les erreurs s'affichent sur les lignes du README à corriger.
+
+Pour choisir les fichiers ou ignorer des éléments, remplacez la dernière ligne par ce bloc. Toutes les options sont facultatives, avec un élément par ligne :
 
 ```yaml
       - uses: FrenchGuyy/readme-verif@v0.2.2

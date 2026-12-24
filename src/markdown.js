@@ -92,16 +92,18 @@ export function extract(text) {
       // A section rarely names many folders, so the first ones are enough.
       if (mentions.size < 50 && /^[\w@./-]+$/.test(code)) mentions.add(code);
       // A limit keeps very long lines fast.
-      const before = `${start < 120 ? previous.slice(-120) : ''} ${content.slice(Math.max(0, start - 120), start)}`.slice(-120);
-      const after = content.slice(end, end + 120);
+      const nearby = `${start < 120 ? previous.slice(-120) : ''} ${content.slice(Math.max(0, start - 120), start)}`.slice(-120);
+      // In "create `a`, `b` and `c`", the verb is about the whole list.
+      const before = nearby.replace(LIST, '');
+      const after = content.slice(end, end + 120).replace(REST_OF_LIST, '');
       const isMissing = MISSING_BEFORE.test(before) || MISSING_AFTER.test(after)
-        || (before.endsWith('~~') && after.startsWith('~~'));
-      if (!isMissing && !NOT_TO_RUN.test(before)) items.push(...findCommands(code, newBlock(), line, mentions, `${before} ${after}`));
+        || (nearby.endsWith('~~') && after.startsWith('~~'));
+      if (!isMissing && !NOT_TO_RUN.test(nearby)) items.push(...findCommands(code, newBlock(), line, mentions, `${nearby} ${after}`));
       const path = code.replace(LINE_NUMBERS, '');
       if (looksLikePath(path)) {
-        if (isMissing || TO_CREATE.test(before) || WRITTEN.test(before) || MADE_LATER.test(after)) absent.add(path);
+        if (isMissing || TO_CREATE.test(nearby) || (TO_CREATE.test(before) && !ADD.test(before)) || WRITTEN.test(before) || WRITTEN.test(nearby) || MADE_LATER.test(after)) absent.add(path);
         else if (!isLinkText(content, start, end)
-          && !OF_READER.test(before) && !ELSEWHERE.test(after)) {
+          && !OF_READER.test(before) && !EXAMPLE.test(nearby) && !ELSEWHERE.test(after)) {
           items.push({ type: 'code', path, line, section });
         }
       }
@@ -186,8 +188,15 @@ function removeComments(text, inComment, canContinue) {
   return [result + text.slice(position), false];
 }
 
+// The items of a list around one of them: "`a`, `b` and ", then ", `d` or `e`".
+const LIST = /(?:`[^`]+`(?:\s*,\s*(?:(?:and|or)\s+)?|\s+(?:and|or)\s+))+$/;
+const REST_OF_LIST = /^(?:(?:\s*,\s*(?:(?:and|or)\s+)?|\s+(?:and|or)\s+)`[^`]+`)+/;
+
 // Words before the path of a file that the reader has to create: "create a file at `x`".
-const TO_CREATE = /\b(?:(?:creat(?:e|es|ing)|add)\s+(?:(?:a|an|the|new|file)\s+)*|(?:creat(?:e|es|ing)|add)\b[^`.;,()]{0,40}(?:\sat|:)\s+|(?:creat(?:e|es|ing)|add)\b[^`.;,()]{0,40}\s(?:called|named)\s+|installed\s+to\s+)$/i;
+const TO_CREATE = /\b(?:(?:creat(?:e|es|ing)|add)\s+(?:or\s+(?:update|edit)\s+)?(?:(?:a|an|the|new|file),?\s+)*|(?:creat(?:e|es|ing)|add)\b[^`.;,()]{0,40}(?:\sat|:)\s+|(?:creat(?:e|es|ing)|add)\b[^`.;,()]{0,40}\s(?:called|named)\s+|installed\s+to\s+)$/i;
+
+// "Add `a` and `b` to the list" is often about files that are already there.
+const ADD = /\badd\s+$/i;
 
 // Words before a file that a program makes: "writes `x`", "saved to `x`", "copy `a` to `x`".
 const WRITTEN = /\b(?:(?:writ(?:e|es|ten|ing)|generat(?:e|es|ed|ing)|emit(?:s|ted)?|sav(?:e|es|ed|ing)|export(?:s|ed)?|outputs?)(?:\b[^`.;,()]{0,40})?\s(?:to|into|as)\s+|(?:writes?|generate[sd]?|emits?|outputs?)\s+(?:(?:a|an|the|new|file)\s+)*|(?:copy|rename)\s+`[^`]+`\s+(?:file\s+)?(?:to|into|as)\s+)$/i;
@@ -198,13 +207,17 @@ const MADE_LATER = /^(?:\s+file)?,?\s+(?:(?:which|that)\s+)?(?:exists?\b|(?:is|a
 // Words after a file of another project: "`x` in your app", "`x` in the backend repository".
 const ELSEWHERE = /^(?:\s+file)?\s+(?:in|inside|from|of)\s+(?:your\b|(?:the\s+)?(?!(?:the|this|our|same|main|root|current|whole|git|github)\s)[\w@/.-]+\s+(?:repo|repository|source\s+tree|codebase|fork)\b)/i;
 
-// Words before a file of the reader's project: "in your `x`", "your plugin's `x`", "e.g. `x`".
-const OF_READER = /(?:\byour(?:\s+[\w-]+['’]s)?|\be\.g\.,?|\bfor example,?(?:\s+as)?)\s+$/i;
+// Words before a file of the reader's project: "in your `x`", "your plugin's `x`", "e.g. `x`", or of
+// the original project: "upstream's `x`".
+const OF_READER = /(?:\byour(?:\s+[\w-]+['’]s)?|\bupstream(?:['’]s)?|\be\.g\.,?|\bfor example,?(?:\s+as)?)\s+$/i;
+
+// "Examples: `x` for icons, `y` for fonts".
+const EXAMPLE = /\bexamples?\**:\**\s+(?:`[^`]*`[^`]*)*$/i;
 
 // Words around something that the text itself says is missing: "replaces `x`", "there is
 // no `x`", "`x` was removed".
-const MISSING_BEFORE = /\b(?:replace[sd]|removed|deleted|renamed|there\s+(?:is|was)\s+no|(?:has|have)\s+no|no\s+longer\s+an?y?)\s+(?:the\s+)?$/i;
-const MISSING_AFTER = /^(?:\s+(?:file|script|command|folder))?,?\s+(?:(?:which|that)\s+)?(?:(?:is|was|were|has\s+been)\s+(?:gone|removed|deleted|renamed|retired|no[t\s]+(?:longer\s+)?in)|no\s+longer\s+exists?|does\s*n[o'’]t\s+exist)\b|^[^|]*\|\s*(?:deleted|removed)\b/i;
+const MISSING_BEFORE = /(?<![a-z])(?:(?:replace[sd]|remov(?:ed|ing)|delet(?:ed|ing)|renamed|formerly|there\s+(?:is|was)\s+(?:\w+\s+)?\**no|(?:has|have)\s+no|no\s+longer\s+an?y?)\s+(?:the\s+)?|(?:does|do)(?:\s+not|n['’]t)[*_]*\s+(?:include|have|contain)\s+(?:(?:an?|any|the)\s+)?)$/i;
+const MISSING_AFTER = /^(?:\s+(?:file|script|command|folder))?,?\s+(?:(?:which|that)\s+)?(?:(?:is|are|was|were|has\s+been)\s+(?:gone|removed|deleted|renamed|retired|no[t\s]+(?:longer\s+)?in)|no\s+longer\s+exists?|does\s*n[o'’]t\s+exist)\b|^\s+(?:deleted|removed)[,.;)]|^[^|]*\|\s*(?:deleted|removed)\b/i;
 
 // Words before a command that must not be run, or before a list of them.
 const NOT_TO_RUN = /\b(?:must\s+not|do\s+not|don['’]t|never)\s+(?:run|use)\b[^.;:`]*(?:`[^`]*`(?:,|,?\s+(?:or|and))\s+)*$/i;

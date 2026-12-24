@@ -1,6 +1,6 @@
 // npm, pnpm and yarn: scripts from package.json.
 import { submodules } from '../git.js';
-import { followCds, listNames, mentionedFolders, resolve } from '../paths.js';
+import { followCds, isNamed, isTemplate, listNames, mentionedFolders, resolve } from '../paths.js';
 
 // `yarn x` runs either a script or an installed program, and we cannot always tell
 // which. So this form is only reported for names that are usually scripts.
@@ -54,7 +54,11 @@ export function check(item, folder, project) {
   // Like npm, walk up to the nearest package.json.
   while (current && !project.type(resolve(current, 'package.json'))) current = resolve(current, '..');
   const file = resolve(current, 'package.json');
+  // The docs of a template are about the project that it creates.
+  if (isTemplate(folder) && !isTemplate(current)) return null;
   if (!project.type(file)) {
+    // Without a package.json above it, a page in a subfolder is often about another project.
+    if (folder) return null;
     // The script may come from a submodule.
     if (submodules(project).length) return null;
     // Or from a folder that the text does not name, such as website/.
@@ -78,6 +82,10 @@ export function check(item, folder, project) {
     // yarn finds a script whose name contains a colon in any workspace.
     if (program === 'yarn' && name.includes(':') && root.workspaces) return null;
   }
+  // The text may say which folder has the script: "in the website folder, run ...".
+  const places = [...item.sentence.matchAll(/\b(?:in|inside|under|from)\s+(?:the\s+)?["'`*]*([\w@./-]+)/gi)].map((m) => m[1]);
+  if (!cds.length && places.length
+    && isNamed(project.folders().filter((f) => hasScript(f, name, project)), places.join(' '))) return null;
   return `command "${command}" does not exist (available: ${listNames(Object.keys(scripts))})`;
 }
 

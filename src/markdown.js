@@ -14,7 +14,8 @@ const SHELL_LANGUAGES = new Set([
  * `cd` commands that come earlier in the same block, as { path, created }. When the
  * reader may have gone back to the first folder since, `newCds` holds the later ones.
  * `mentions` is the set of names written as code in the same section of the document,
- * and `section.text` is the text of that section.
+ * and `section.text` is the text of that section. `sentence` is the text around a command,
+ * or just before its block.
  */
 export function extract(text) {
   const items = [];
@@ -24,10 +25,15 @@ export function extract(text) {
   let mentions = new Set();
   let section = { text: '' };
   let previous = ''; // the line before, when it belongs to the same paragraph
+  let intro = ''; // the last line of text, which often introduces a code block
   let block = null; // current code block: { fence, shell, pending, ...newBlock() }
+  let canIndent = true; // four spaces would start a code block: not in a paragraph or a list
+  let inList = false;
+  // Files that the text says are missing, or made later. It may name them again elsewhere.
+  const absent = new Set();
 
   const flush = () => {
-    if (block?.pending) items.push(...findCommands(block.pending.text, block, block.pending.line, mentions));
+    if (block?.pending) items.push(...findCommands(block.pending.text, block, block.pending.line, mentions, intro));
     if (block) block.pending = null;
   };
 
@@ -35,10 +41,20 @@ export function extract(text) {
     const line = index + 1;
     let content = raw;
     if (!block) [content, inComment] = removeComments(raw, inComment, index < lastCommentEnd);
+    if (block?.indented && /^ {0,3}\S/.test(content)) {
+      flush();
+      block = null;
+      [content, inComment] = removeComments(raw, inComment, index < lastCommentEnd);
+    } else if (!block && canIndent && !inList && /^(?: {4}|\t)\s*\S/.test(content)) {
+      block = { indented: true, shell: true, pending: null, ...newBlock() };
+    }
+    canIndent = !content.trim() || /^#{1,6}\s/.test(content);
+    if (/^\s{0,3}(?:[-*+]|\d+[.)])\s/.test(content)) inList = true;
+    else if (/^\S/.test(content)) inList = false;
     const fence = content.match(/^[\s>]*(?:(?:[-*+]|\d+[.)])\s+)?(`{3,}|~{3,})\s*([^`]*)$/);
 
     if (block) {
-      const closes = fence && fence[2].trim() === ''
+      const closes = fence && block.fence && fence[2].trim() === ''
         && fence[1][0] === block.fence[0] && fence[1].length >= block.fence.length;
       if (closes) {
         flush();
@@ -46,6 +62,7 @@ export function extract(text) {
       } else if (block.shell) {
         // Join a command split over several lines, and report it on its first line.
         const command = block.quoted ? content.replace(/^[\s>]*>\s?/, '') : content;
+        if (block.indented) section.text += `${content}\n`;
         block.pending ??= { text: '', line };
         block.pending.text += command.replace(/\\\s*$/, ' ');
         if (!/\\\s*$/.test(command)) flush();
@@ -56,6 +73,7 @@ export function extract(text) {
       const language = fence[2].trim().split(/[\s{]/)[0].toLowerCase();
       const quoted = /^\s*>/.test(content);
       previous = '';
+      canIndent = true;
       block = { fence: fence[1], shell: SHELL_LANGUAGES.has(language), quoted, pending: null, ...newBlock() };
       return;
     }
@@ -74,10 +92,14 @@ export function extract(text) {
       if (mentions.size < 50 && /^[\w@./-]+$/.test(code)) mentions.add(code);
       // A limit keeps very long lines fast.
       const before = `${start < 120 ? previous.slice(-120) : ''} ${content.slice(Math.max(0, start - 120), start)}`.slice(-120);
-      if (!MISSING_BEFORE.test(before) && !MISSING_AFTER.test(content.slice(end, end + 60))) {
-        if (!NOT_TO_RUN.test(before)) items.push(...findCommands(code, newBlock(), line, mentions));
-        if (looksLikePath(code) && !isLinkText(content, start, end)
-          && !TO_CREATE.test(before) && !OF_READER.test(before)) {
+      const after = content.slice(end, end + 120);
+      const isMissing = MISSING_BEFORE.test(before) || MISSING_AFTER.test(after)
+        || (before.endsWith('~~') && after.startsWith('~~'));
+      if (!isMissing && !NOT_TO_RUN.test(before)) items.push(...findCommands(code, newBlock(), line, mentions, `${before} ${after}`));
+      if (looksLikePath(code)) {
+        if (isMissing || TO_CREATE.test(before) || WRITTEN.test(before) || MADE_LATER.test(after)) absent.add(code);
+        else if (!isLinkText(content, start, end)
+          && !OF_READER.test(before) && !ELSEWHERE.test(after)) {
           items.push({ type: 'code', path: code, line, section });
         }
       }
@@ -90,9 +112,10 @@ export function extract(text) {
       if (path) items.push({ type: 'link', path, line });
     }
     previous = content.trim() && !/^#{1,6}\s/.test(content) ? content : '';
+    if (content.trim()) intro = content.slice(-300);
   });
   flush();
-  return items;
+  return items.filter((item) => item.type !== 'code' || !absent.has(item.path));
 }
 
 /** Finds the inline code of a line, which starts and ends with the same number of backticks. */
@@ -164,13 +187,22 @@ function removeComments(text, inComment, canContinue) {
 // Words before the path of a file that the reader has to create: "create a file at `x`".
 const TO_CREATE = /\b(?:(?:creat(?:e|es|ing)|add)\s+(?:(?:a|an|the|new|file)\s+)*|(?:creat(?:e|es|ing)|add)\b[^`.;,()]{0,40}(?:\sat|:)\s+|(?:creat(?:e|es|ing)|add)\b[^`.;,()]{0,40}\s(?:called|named)\s+|installed\s+to\s+)$/i;
 
+// Words before a file that a program makes: "writes `x`", "saved to `x`", "copy `a` to `x`".
+const WRITTEN = /\b(?:(?:writ(?:e|es|ten|ing)|generat(?:e|es|ed|ing)|emit(?:s|ted)?|sav(?:e|es|ed|ing)|export(?:s|ed)?|outputs?)(?:\b[^`.;,()]{0,40})?\s(?:to|into|as)\s+|(?:writes?|generate[sd]?|emits?|outputs?)\s+(?:(?:a|an|the|new|file)\s+)*|(?:copy|rename)\s+`[^`]+`\s+(?:file\s+)?(?:to|into|as)\s+)$/i;
+
+// Words after a file that may not be there: "`x` is generated by", "if `x` exists".
+const MADE_LATER = /^(?:\s+file)?,?\s+(?:(?:which|that)\s+)?(?:exists?\b|(?:is|are|gets?|will\s+be)\s+(?:auto(?:matically)?[\s-]*)?(?:generated|created|written|produced|(?:git-?)?ignored|optional)\b)/i;
+
+// Words after a file of another project: "`x` in your app", "`x` in the backend repository".
+const ELSEWHERE = /^(?:\s+file)?\s+(?:in|inside|from|of)\s+(?:your\b|(?:the\s+)?(?!(?:the|this|our|same|main|root|current|whole|git|github)\s)[\w@/.-]+\s+(?:repo|repository|source\s+tree|codebase|fork)\b)/i;
+
 // Words before a file of the reader's project: "in your `x`", "your plugin's `x`", "e.g. `x`".
 const OF_READER = /(?:\byour(?:\s+[\w-]+['’]s)?|\be\.g\.,?|\bfor example,?(?:\s+as)?)\s+$/i;
 
 // Words around something that the text itself says is missing: "replaces `x`", "there is
 // no `x`", "`x` was removed".
 const MISSING_BEFORE = /\b(?:replace[sd]|removed|deleted|renamed|there\s+(?:is|was)\s+no|(?:has|have)\s+no|no\s+longer\s+an?y?)\s+(?:the\s+)?$/i;
-const MISSING_AFTER = /^(?:\s+(?:file|script|command|folder))?,?\s+(?:(?:which|that)\s+)?(?:(?:is|was|were|has\s+been)\s+(?:gone|removed|deleted|renamed)|no\s+longer\s+exists?|does\s*n[o'’]t\s+exist)\b/i;
+const MISSING_AFTER = /^(?:\s+(?:file|script|command|folder))?,?\s+(?:(?:which|that)\s+)?(?:(?:is|was|were|has\s+been)\s+(?:gone|removed|deleted|renamed|retired|no[t\s]+(?:longer\s+)?in)|no\s+longer\s+exists?|does\s*n[o'’]t\s+exist)\b|^[^|]*\|\s*(?:deleted|removed)\b/i;
 
 // Words before a command that must not be run, or before a list of them.
 const NOT_TO_RUN = /\b(?:must\s+not|do\s+not|don['’]t|never)\s+(?:run|use)\b[^.;:`]*(?:`[^`]*`(?:,|,?\s+(?:or|and))\s+)*$/i;
@@ -179,7 +211,7 @@ const NOT_TO_RUN = /\b(?:must\s+not|do\s+not|don['’]t|never)\s+(?:run|use)\b[^
 const GENERATOR = /(?:^|\s)(?:npx|bunx|degit|(?:npm|yarn|pnpm|bun)\s+(?:create|init|dlx)|(?:ng|nest|vue|cargo|rails)\s+(?:new|create))\s/;
 
 /** Finds the commands in some text, and records each `cd` and `mkdir` in `block`. */
-function findCommands(text, block, line, mentions) {
+function findCommands(text, block, line, mentions, sentence) {
   const found = [];
   let moved = false; // the line ends with `cd` or `mkdir`
   const before = block.cds.length;
@@ -200,7 +232,7 @@ function findCommands(text, block, line, mentions) {
     for (const [tool, { parse }] of Object.entries(tools)) {
       for (const command of parse(part)) {
         const newCds = block.past ? block.cds.slice(block.past) : undefined;
-        found.push({ type: 'command', tool, ...command, cds: [...block.cds], newCds, mentions, line });
+        found.push({ type: 'command', tool, ...command, cds: [...block.cds], newCds, mentions, sentence, line });
       }
     }
   }
@@ -215,8 +247,9 @@ function* findTargets(text) {
   for (const m of text.matchAll(link)) yield m[1] ?? m[2];
   const reference = text.match(/^\s{0,3}\[(?!\^)[^\]]+\]:\s*<?([^\s>]+)>?(?=\s+["'(]|\s*$)/);
   if (reference) yield reference[1];
-  // Requiring a space before the attribute rules out Vue's `:href`, which holds code.
-  for (const m of text.matchAll(/(?<=\s)(?:src|href)\s*=\s*["']([^"']+)["']/gi)) yield m[1];
+  // Requiring a space before the attribute rules out Vue's `:href`, which holds code. Spaces
+  // around `=` mean settings, such as TOML, rather than HTML.
+  for (const m of text.matchAll(/(?<=\s)(?:src|href)=["']([^"']+)["']/gi)) yield m[1];
 }
 
 /** Returns the path of a link, or null if it does not point to a project file. */

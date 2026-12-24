@@ -43,10 +43,12 @@ function parseScript(program, words) {
 
 export function check(item, folder, project) {
   const { program, short, name, cds } = item;
+  // An older command of yarn itself.
+  if (program === 'yarn' && short && name === 'check') return null;
   if (short && !COMMON_SCRIPTS.has(name) && !name.includes(':')) return null;
   const command = `${program} ${short ? '' : 'run '}${name}`;
 
-  let current = followCds(folder, cds, project);
+  let current = followCds(folder, item, project);
   if (current === null) return null;
   for (const mentioned of cds.length ? [] : mentionedFolders(item, folder, project)) {
     if (hasScript(mentioned, name, project)) return null;
@@ -69,6 +71,8 @@ export function check(item, folder, project) {
   const manifest = readManifest(file, project);
   const scripts = manifest.scripts ?? {};
   if (Object.hasOwn(scripts, name) || name === 'env' || name === 'restart') return null;
+  // `npm run lint/test` is short for two scripts.
+  if (name.split('/').some((part) => Object.hasOwn(scripts, part))) return null;
   // npm provides a default `start` script when server.js exists.
   if (name === 'start' && project.type(resolve(current, 'server.js'))) return null;
 
@@ -99,11 +103,18 @@ function hasScript(folder, name, project) {
   }
 }
 
+const manifests = new WeakMap(); // project => { file: content }
+
 function readManifest(file, project) {
-  try {
-    // Some editors add an invisible mark at the start of the file.
-    return JSON.parse(project.read(file).replace(/^\uFEFF/, '')) ?? {};
-  } catch {
-    throw new Error(`${file} is not valid JSON`);
+  if (!manifests.has(project)) manifests.set(project, new Map());
+  const known = manifests.get(project);
+  if (!known.has(file)) {
+    try {
+      // Some editors add an invisible mark at the start of the file.
+      known.set(file, JSON.parse(project.read(file).replace(/^\uFEFF/, '')) ?? {});
+    } catch {
+      throw new Error(`${file} is not valid JSON`);
+    }
   }
+  return known.get(file);
 }

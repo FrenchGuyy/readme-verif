@@ -20,9 +20,10 @@ export function resolve(base, next) {
 
 /**
  * Follows a list of `cd` commands from a folder. Returns null when they lead
- * to a folder whose files are not part of the repository.
+ * to a folder whose files are not part of the repository. `home` is where an
+ * unknown folder leads.
  */
-export function followCds(folder, cds, project) {
+export function followCds(folder, { cds, home = '' }, project) {
   let current = folder;
   for (const { path, created } of cds) {
     const known = [resolve(current, path), resolve('', path)]
@@ -32,7 +33,7 @@ export function followCds(folder, cds, project) {
       if (created || GENERATED_FOLDERS.includes(name) || /^\/(usr|opt|tmp|var|etc)\//.test(path)) return null;
     }
     // Unknown folder: usually `cd my-project` after a git clone, so the root.
-    current = known ?? '';
+    current = known ?? home;
     if (inSubmodule(current, project)) return null;
   }
   return current;

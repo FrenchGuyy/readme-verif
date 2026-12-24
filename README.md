@@ -2,8 +2,6 @@
 
 # readme-verif
 
-[Français](README.fr.md)
-
 Checks that the commands and files mentioned in your README still exist.
 
 ```text

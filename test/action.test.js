@@ -26,7 +26,7 @@ test('action: reports each problem on its line, from the repository root', () =>
 });
 
 test('action: accepts lists of files and names to ignore', () => {
-  assert.deepEqual(action({ files: 'README.md\nREADME.fr.md\n' }), { status: 0, lines: ['No problems found'] });
+  assert.deepEqual(action({ files: 'README.md\nCLAUDE.md\n' }), { status: 0, lines: ['No problems found'] });
   assert.equal(action({ 'working-directory': 'example', ignore: 'start\ndocs/guide.md' }).status, 0);
 });
 

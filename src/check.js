@@ -4,8 +4,12 @@ import { extract } from './markdown.js';
 import { GENERATED_FOLDERS, resolve, startsElsewhere } from './paths.js';
 import { tools } from './tools/index.js';
 
-// Names to replace, such as vX.Y.Z.md, RFC-NNNN.md, YYYY-MM-DD.md, your-app/, a/.../b or src/...js.
-const PLACEHOLDER = /(^|[^A-Za-z])(v?X\.Y|N{3,}|X{3,}|YYYY)(?![A-Za-z])|(^|\/)(your[-_]|\.\.\.)/;
+// Names to replace, such as vX.Y.Z.md, RFC-NNNN.md, YYYY-MM-DD.md, 1.MINOR.md, PLUGIN_NAME.js,
+// your-app/, a/.../b or src/...js.
+const PLACEHOLDER = /(^|[^A-Za-z])v?(X\.Y|N{3,}|X{3,}|YYYY|MAJOR|MINOR)(?![A-Za-z])|[A-Z]_NAME(?![A-Za-z])|(^|\/)(your[-_]|\.\.\.)/;
+
+// Links that a site generator replaces: `{{ url }}`, `{% url %}` or Docusaurus's `@site/`.
+const SITE_SYNTAX = /\{[{%]|^@site\//;
 
 // Pages of the repository on GitHub, such as ../blob/main/README.md.
 const GITHUB_PAGE = /^(\.\.\/)+(blob|tree)\//;
@@ -38,6 +42,8 @@ function checkCommand(item, folder, project) {
 
 function checkPath({ type, path, section }, document, folder, project) {
   if (PLACEHOLDER.test(path) || GITHUB_PAGE.test(path)) return null;
+  if (type === 'link' && (SITE_SYNTAX.test(path) || isSphinxLabel(path, folder, project))) return null;
+  if (type === 'code' && (path.startsWith('.git/') || isSymbol(path, folder, project))) return null;
 
   const absolute = path.startsWith('/');
   // `/page` starts at the repository root on GitHub, but at the site root in published
@@ -63,6 +69,21 @@ function checkPath({ type, path, section }, document, folder, project) {
   }
   if (type === 'code' && startsElsewhere(path, folder, section, project)) return null;
   return `file "${path}" not found`;
+}
+
+/** In Sphinx docs, `[text](some-label)` points to a label rather than to a file. */
+function isSphinxLabel(path, folder, project) {
+  if (/[./]/.test(path)) return false;
+  for (let above = folder; above !== null; above = above ? resolve(above, '..') : null) {
+    if (project.type(resolve(above, 'conf.py'))) return true;
+  }
+  return false;
+}
+
+/** `internal/alerts.Notify` is a name exported by the folder `internal/alerts`, as in Go. */
+function isSymbol(path, folder, project) {
+  const owner = path.match(/^(.*\/[^/.]+)\.[A-Z]/)?.[1];
+  return owner !== undefined && [folder, ''].some((f) => project.type(resolve(f, owner) ?? '') === 'folder');
 }
 
 /** Documentation sites write `guide` or `guide.html` for guide.md. */

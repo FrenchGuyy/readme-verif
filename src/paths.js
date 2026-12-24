@@ -50,13 +50,22 @@ export function mentionedFolders({ mentions = [] }, folder, project) {
  * the section names ("the editor-ui package reads `src/routes.ts`"), or a template,
  * whose files end up in the reader's project.
  */
-export function startsElsewhere(path, folder, { text }, project) {
+export function startsElsewhere(path, folder, section, project) {
   const holders = project.folders().filter((f) => project.type(resolve(f, path)));
-  // A path found in many folders, such as src/index.ts, says nothing about which one is meant.
-  if (holders.length > 3) return false;
+  return isNamed(holders, section.text) || (holders.length <= MANY && !isTemplate(folder) && holders.some(isTemplate));
+}
+
+export const isTemplate = (folder) => TEMPLATE.test(folder);
+
+// What is found in more folders than this, such as src/index.ts, says nothing about
+// which one is meant.
+const MANY = 3;
+
+/** Tells if some text names one of these folders. */
+export function isNamed(folders, text) {
+  if (!folders.length || folders.length > MANY) return false;
   const words = new Set(text.toLowerCase().split(/[^\w.-]+/).map((word) => word.replace(/^\.+|\.+$/g, '')));
-  return holders.some((f) => words.has(f.slice(f.lastIndexOf('/') + 1).toLowerCase())
-    || (TEMPLATE.test(f) && !TEMPLATE.test(folder)));
+  return folders.some((f) => words.has(f.slice(f.lastIndexOf('/') + 1).toLowerCase()));
 }
 
 /** Lists names for a message, without flooding the terminal. */

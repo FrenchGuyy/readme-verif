@@ -358,6 +358,50 @@ test('without any package.json, only trusts the docs at the root', () => {
   assert.deepEqual(check('docs/a.md', p), []);
 });
 
+// Found by trying the action with difficult documents.
+test('checks a path followed by line numbers', () => {
+  assert.deepEqual(linesOf('`src/index.js:42` `src/index.js#L4-L9`\n`src/no.js:42`\n`src/no.js:4-9`\n`src/no.js#L42`'), [2, 3, 4]);
+});
+
+test('follows cd in a subshell, with pushd, or with spaces in the name', () => {
+  assert.deepEqual(linesOf(block('(cd client && npm run web)')), []);
+  assert.deepEqual(linesOf(block('pushd client', 'npm run web', 'popd', 'npm run dev', 'npm run no')), [6]);
+  assert.deepEqual(linesOf(block('cd "my app"', 'npm run up'), {}, { 'my app/package.json': '{"scripts":{"up":"x"}}' }), []);
+});
+
+test('a cd may last until the next block of the section', () => {
+  const next = `Then:\n${block('npm run web')}`;
+  assert.deepEqual(linesOf(`${block('cd client')}\n${next}`), []);
+  assert.deepEqual(linesOf('Go to `cd client`, then `npm run web`.'), []);
+  assert.deepEqual(linesOf(`${block('cd client')}\n# Other\n${next}`), [7]);
+  assert.deepEqual(linesOf(`${block('cd client && npm run web')}\n${next}`), [6]);
+});
+
+test('skips commands that run elsewhere or are only shown', () => {
+  assert.deepEqual(linesOf(block('docker compose exec web npm run no', 'ssh host "cd /app && npm run no"', 'echo "npm run no"')), []);
+  assert.deepEqual(linesOf(block('docker compose up -d && npm run no')), [2]);
+});
+
+test('skips two scripts written as one, and the old yarn check', () => {
+  assert.deepEqual(linesOf('`npm run dev/test:unit` `yarn check`\n`npm run no/nope`\n`yarn run check`'), [2, 3]);
+});
+
+test('reads escaped characters in links, and srcset', () => {
+  const files = { 'docs/my_file.md': '', 'docs/a&b.md': '' };
+  assert.deepEqual(linesOf('[a](docs/my\\_file.md) [b](docs/a&amp;b.md)\n[c](docs/no\\_file.md)', {}, files), [2]);
+  assert.deepEqual(linesOf('<source srcset="src/index.js 1x, https://x.y/w_1,h_2/a.png 2x">\n<source srcset="src/index.js, no.png 2x">'), [2]);
+});
+
+test('skips one-word links in the pages of a site, but not in a README', () => {
+  const p = project({ ...base, 'docs/a.md': '[a](glossary)\n[b](LICENSE)', 'docs/README.md': '[a](glossary)' });
+  assert.deepEqual(check('docs/a.md', p).map((x) => x.line), [2]);
+  assert.deepEqual(check('docs/README.md', p).map((x) => x.line), [1]);
+});
+
+test('ignores an item written in full', () => {
+  assert.deepEqual(linesOf('`npm run no` [a](docs/no.md)\n`npm run other`', { ignore: ['npm run no', './docs/no.md'] }), [2]);
+});
+
 test('lists the folders of a project, without Git\'s own', () => {
   const folders = openProject(fileURLToPath(new URL('..', import.meta.url))).folders();
   assert.ok(folders.includes('src/tools') && folders.includes('.github/workflows'));

@@ -20,8 +20,8 @@ export function openProject(root) {
   return {
     read: (path) => readFileSync(join(root, path), 'utf8'),
 
-    /** Names found at the project root. */
-    list: () => [...namesIn(root)],
+    /** Names found in a folder, by default the project root. */
+    list: (folder = '') => [...namesIn(join(root, folder))],
 
     /** Folders of the project, except generated ones, starting with the ones nearest to the root. */
     folders() {

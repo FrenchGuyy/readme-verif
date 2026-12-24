@@ -22,8 +22,10 @@ export function check(document, project, { ignore = [] } = {}) {
   const folder = resolve(document, '..') ?? '';
   const problems = new Map();
 
+  const ignored = new Set(ignore.map(toName));
+
   for (const item of extract(project.read(document))) {
-    if (ignore.includes(item.name ?? item.path)) continue;
+    if (ignored.has(toName(item.name ?? item.path))) continue;
     const message = item.type === 'command'
       ? checkCommand(item, folder, project)
       : checkPath(item, document, folder, project);
@@ -32,23 +34,28 @@ export function check(document, project, { ignore = [] } = {}) {
   return [...problems.values()].sort((a, b) => a.line - b.line);
 }
 
+/** `npm run build` and `build`, or `./docs/a.md` and `docs/a.md`, are the same item to ignore. */
+const toName = (text) => text.replace(/^(?:(?:npm|pnpm|yarn)\s+(?:run\s+)?|make\s+)/, '').replace(/^(\.\/)+/, '');
+
 function checkCommand(item, folder, project) {
   const { check: checkWith } = tools[item.tool];
   const message = checkWith(item, folder, project);
-  // The reader may be back in the first folder, so the command must be wrong in both.
-  if (message && item.newCds && !checkWith({ ...item, cds: item.newCds }, folder, project)) return null;
-  return message;
+  if (!message) return null;
+  // The reader may be back in the first folder, or may have gone to a folder that we do
+  // not know, so the command must be wrong everywhere.
+  const places = [item.cds, item.newCds ?? item.cds].flatMap((cds) => [{ cds }, { cds, home: folder }]);
+  return places.every((place) => checkWith({ ...item, ...place }, folder, project)) ? message : null;
 }
 
 function checkPath({ type, path, section }, document, folder, project) {
   if (PLACEHOLDER.test(path) || GITHUB_PAGE.test(path)) return null;
-  if (type === 'link' && (SITE_SYNTAX.test(path) || isSphinxLabel(path, folder, project))) return null;
+  if (type === 'link' && (SITE_SYNTAX.test(path) || isSiteLabel(path, document, folder, project))) return null;
   if (type === 'code' && (path.startsWith('.git/') || isSymbol(path, folder, project))) return null;
 
   const absolute = path.startsWith('/');
   // `/page` starts at the repository root on GitHub, but at the site root in published
   // docs. Only judge it in files that people read on GitHub.
-  if (absolute && folder && !/(^|\/)readme\.md$/i.test(document)) return null;
+  if (absolute && folder && !isReadme(document)) return null;
 
   const candidates = [resolve(absolute ? '' : folder, path)];
   if (type === 'code') {
@@ -71,9 +78,15 @@ function checkPath({ type, path, section }, document, folder, project) {
   return `file "${path}" not found`;
 }
 
-/** In Sphinx docs, `[text](some-label)` points to a label rather than to a file. */
-function isSphinxLabel(path, folder, project) {
+const isReadme = (document) => /(^|\/)readme\.md$/i.test(document);
+
+/**
+ * In documentation sites, `[text](some-label)` points to a page or to a label rather than
+ * to a file. Sphinx also has labels with capital letters.
+ */
+function isSiteLabel(path, document, folder, project) {
   if (/[./]/.test(path)) return false;
+  if (folder && !isReadme(document) && /^[a-z][\w-]*$/.test(path)) return true;
   for (let above = folder; above !== null; above = above ? resolve(above, '..') : null) {
     if (project.type(resolve(above, 'conf.py'))) return true;
   }

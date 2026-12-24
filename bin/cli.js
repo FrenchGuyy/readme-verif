@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { run, summary } from '../src/run.js';
+import { report, run } from '../src/run.js';
 
 const HELP = `Usage: readme-verif [files...] [--ignore name]
 
@@ -30,13 +30,7 @@ function main(args) {
   }
 
   const problems = run(process.cwd(), files, ignore);
-  let current;
-  for (const { file, line, message } of problems) {
-    if (file !== current) console.log(current ? `\n${file}` : file);
-    current = file;
-    console.log(`  line ${line}: ${message}`);
-  }
-  console.log(`${problems.length ? '\n' : ''}${summary(problems.length)}`);
+  console.log(report(problems));
   return problems.length ? 1 : 0;
 }
 

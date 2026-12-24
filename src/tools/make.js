@@ -42,9 +42,9 @@ export function parse(text) {
 }
 
 export function check(item, folder, project) {
-  const { name, index, directory, cds } = item;
+  const { name, index, directory, cds, home } = item;
   const moves = directory ? [...cds, { path: directory }] : cds;
-  const current = followCds(folder, moves, project);
+  const current = followCds(folder, { cds: moves, home }, project);
   if (current === null) return null;
 
   // Docs in a subfolder often mention targets meant to be run from the root.

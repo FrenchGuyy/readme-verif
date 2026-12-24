@@ -2,7 +2,8 @@
 import { tools } from './tools/index.js';
 
 const SHELL_LANGUAGES = new Set([
-  '', 'sh', 'bash', 'zsh', 'shell', 'console', 'shell-session', 'terminal', 'powershell', 'cmd', 'bat',
+  '', 'sh', 'bash', 'zsh', 'fish', 'shell', 'console', 'shell-session', 'shellsession', 'sh-session', 'terminal',
+  'powershell', 'pwsh', 'ps1', 'cmd', 'bat', 'batch',
 ]);
 
 /**
@@ -96,11 +97,12 @@ export function extract(text) {
       const isMissing = MISSING_BEFORE.test(before) || MISSING_AFTER.test(after)
         || (before.endsWith('~~') && after.startsWith('~~'));
       if (!isMissing && !NOT_TO_RUN.test(before)) items.push(...findCommands(code, newBlock(), line, mentions, `${before} ${after}`));
-      if (looksLikePath(code)) {
-        if (isMissing || TO_CREATE.test(before) || WRITTEN.test(before) || MADE_LATER.test(after)) absent.add(code);
+      const path = code.replace(LINE_NUMBERS, '');
+      if (looksLikePath(path)) {
+        if (isMissing || TO_CREATE.test(before) || WRITTEN.test(before) || MADE_LATER.test(after)) absent.add(path);
         else if (!isLinkText(content, start, end)
           && !OF_READER.test(before) && !ELSEWHERE.test(after)) {
-          items.push({ type: 'code', path: code, line, section });
+          items.push({ type: 'code', path, line, section });
         }
       }
       rest += `${content.slice(position, start)} `;
@@ -207,6 +209,12 @@ const MISSING_AFTER = /^(?:\s+(?:file|script|command|folder))?,?\s+(?:(?:which|t
 // Words before a command that must not be run, or before a list of them.
 const NOT_TO_RUN = /\b(?:must\s+not|do\s+not|don['’]t|never)\s+(?:run|use)\b[^.;:`]*(?:`[^`]*`(?:,|,?\s+(?:or|and))\s+)*$/i;
 
+// Lines of a file: `src/a.js:42`, `src/a.js:4-9` or `src/a.js#L42`. The limits keep long lines fast.
+const LINE_NUMBERS = /(?::\d{1,7}(?:[-:,]\d{1,7}){0,9}|#L\d{1,7}(?:-L?\d{1,7})?)$/;
+
+// Commands that run on another computer, or in a container with its own folders.
+const ELSEWHERE_COMMAND = /^\s*(?:[$>%#]\s+)?(?:sudo\s+)?(?:docker|docker-compose|podman|kubectl|ssh|echo|printf)\s/;
+
 // Commands that create a new project, which `cd` then enters.
 const GENERATOR = /(?:^|\s)(?:npx|bunx|degit|(?:npm|yarn|pnpm|bun)\s+(?:create|init|dlx)|(?:ng|nest|vue|cargo|rails)\s+(?:new|create))\s/;
 
@@ -219,15 +227,21 @@ function findCommands(text, block, line, mentions, sentence) {
   // the first folder.
   if (!text.trim()) block.past = before;
   for (const part of text.split(/&&|\|\||[;|]/)) {
-    const move = part.match(/^\s*(?:[$>%]\s+)?(cd|mkdir)\s+(?:-\S+\s+)*["']?([^\s"']+)/);
+    if (/^\s*(?:[$>%]\s+)?popd\b/.test(part)) block.cds.pop();
+    const move = part.match(/^\s*(?:[$>%]\s+)?\(?\s*(cd|pushd|mkdir)\s+(?:-\S+\s+)*(?:"([^"]+)"|'([^']+)'|([^\s"')]+))/);
     if (move) {
-      const path = move[2].replace(/(.)\/+$/, '$1');
+      const path = (move[2] ?? move[3] ?? move[4]).replace(/(.)\/+$/, '$1');
       if (move[1] === 'mkdir') block.created.add(path);
       else block.cds.push({ path, created: block.generator || block.created.has(path) });
       moved = true;
       continue;
     }
     moved = false;
+    if (ELSEWHERE_COMMAND.test(part)) {
+      // An open quote means that the next commands also run there: ssh host "cd x && make".
+      if ((part.match(/["']/g) ?? []).length % 2) break;
+      continue;
+    }
     if (GENERATOR.test(part)) block.generator = true;
     for (const [tool, { parse }] of Object.entries(tools)) {
       for (const command of parse(part)) {
@@ -236,7 +250,11 @@ function findCommands(text, block, line, mentions, sentence) {
       }
     }
   }
-  if (block.cds.length > before && !moved) block.past = block.cds.length;
+  if (block.cds.length > before) {
+    if (!moved) block.past = block.cds.length;
+    // The reader stays in the folder, maybe until the next block of the section.
+    else if (mentions.size < 50) mentions.add(block.cds.at(-1).path);
+  }
   return found;
 }
 
@@ -250,12 +268,18 @@ function* findTargets(text) {
   // Requiring a space before the attribute rules out Vue's `:href`, which holds code. Spaces
   // around `=` mean settings, such as TOML, rather than HTML.
   for (const m of text.matchAll(/(?<=\s)(?:src|href)=["']([^"']+)["']/gi)) yield m[1];
+  // `srcset` holds a list, where a size may follow each image: "a.png 1x, b.png 2x".
+  for (const m of text.matchAll(/(?<=\s)srcset=["']([^"']+)["']/gi)) {
+    for (const image of m[1].split(/,\s+/)) yield image.trim().split(/\s/)[0];
+  }
 }
 
 /** Returns the path of a link, or null if it does not point to a project file. */
 function toLocalPath(target) {
   if (/^([a-z][a-z\d+.-]*:|\/\/|#|\?)/i.test(target)) return null;
-  const path = target.replace(/[?#].*$/, '');
+  // `\_` and `&amp;` stand for `_` and `&`.
+  const path = target.replace(/&amp;/g, '&').replace(/\\([!-/:-@[-`{-~])/g, '$1').replace(/[?#].*$/, '');
+  if (!path) return null;
   try {
     return decodeURIComponent(path);
   } catch {

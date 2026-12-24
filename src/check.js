@@ -2,14 +2,21 @@
 import { inSubmodule, isIgnored } from './git.js';
 import { extract } from './markdown.js';
 import { GENERATED_FOLDERS, resolve, startsElsewhere } from './paths.js';
+import { pathFrom, suggest } from './suggest.js';
 import { tools } from './tools/index.js';
 
 // Names to replace, such as vX.Y.Z.md, RFC-NNNN.md, YYYY-MM-DD.md, 1.MINOR.md, PLUGIN_NAME.js,
-// your-app/, a/.../b or src/...js.
-const PLACEHOLDER = /(^|[^A-Za-z])v?(X\.Y|N{3,}|X{3,}|YYYY|MAJOR|MINOR)(?![A-Za-z])|[A-Z]_NAME(?![A-Za-z])|(^|\/)(your[-_]|\.\.\.)/;
+// your-app/, my-app/, foo.js, a/.../b or src/...js.
+const PLACEHOLDER = /(^|[^A-Za-z])v?(X\.Y|(?<=v)N|N{3,}|X{3,}|YYYY|MAJOR|MINOR)(?![A-Za-z])|[A-Z]_NAME(?![A-Za-z])|(^|\/)(your[-_]|\.\.\.|(my[-_](app|project|plugin|package|component|feature|skill)|foo|bar|baz)(?![\w-]))/;
+
+// Changesets describe the next release, which deletes them.
+const CHANGESET = /(^|\/)\.changeset\/(?!readme)[\w-]+\.md$/i;
 
 // Links that a site generator replaces: `{{ url }}`, `{% url %}` or Docusaurus's `@site/`.
 const SITE_SYNTAX = /\{[{%]|^@site\//;
+
+// The settings at the top of a page of a site.
+const PAGE = /^\uFEFF?---\r?\n(?:.*\r?\n){0,20}?(?:id|title|sidebar\w*):/;
 
 // Pages of the repository on GitHub, such as ../blob/main/README.md.
 const GITHUB_PAGE = /^(\.\.\/)+(blob|tree)\//;
@@ -24,11 +31,12 @@ export function check(document, project, { ignore = [] } = {}) {
 
   const ignored = new Set(ignore.map(toName));
 
-  for (const item of extract(project.read(document))) {
+  const text = project.read(document);
+  for (const item of extract(text)) {
     if (ignored.has(toName(item.name ?? item.path))) continue;
     const message = item.type === 'command'
       ? checkCommand(item, folder, project)
-      : checkPath(item, document, folder, project);
+      : checkPath({ ...item, isPage: PAGE.test(text) }, document, folder, project);
     if (message) problems.set(`${item.line} ${message}`, { line: item.line, message });
   }
   return [...problems.values()].sort((a, b) => a.line - b.line);
@@ -47,9 +55,10 @@ function checkCommand(item, folder, project) {
   return places.every((place) => checkWith({ ...item, ...place }, folder, project)) ? message : null;
 }
 
-function checkPath({ type, path, section }, document, folder, project) {
-  if (PLACEHOLDER.test(path) || GITHUB_PAGE.test(path)) return null;
-  if (type === 'link' && (SITE_SYNTAX.test(path) || isSiteLabel(path, document, folder, project))) return null;
+function checkPath({ type, path, section, isPage }, document, folder, project) {
+  if (PLACEHOLDER.test(path) || GITHUB_PAGE.test(path) || CHANGESET.test(path)) return null;
+  if (type === 'link' && (SITE_SYNTAX.test(path) || isSiteLabel(path, document, folder, project)
+    || (isPage && isRoute(path, document, folder, project)))) return null;
   if (type === 'code' && (path.startsWith('.git/') || isSymbol(path, folder, project))) return null;
 
   const absolute = path.startsWith('/');
@@ -75,7 +84,13 @@ function checkPath({ type, path, section }, document, folder, project) {
     if (isIgnored(candidate, project) || inSubmodule(candidate, project)) return null;
   }
   if (type === 'code' && startsElsewhere(path, folder, section, project)) return null;
-  return `file "${path}" not found`;
+  const found = suggest(path, candidates, folder, project);
+  if (!found || found === document) return `file "${path}" not found`;
+  let better = found;
+  if (type === 'link') better = absolute ? `/${found}` : pathFrom(folder, found);
+  // `src/run.js` is short for a file next to the document.
+  else if (folder && found.startsWith(`${folder}/`) && !project.type(path.split('/')[0])) better = found.slice(folder.length + 1);
+  return `file "${path}" not found (did you mean "${better}"?)`;
 }
 
 const isReadme = (document) => /(^|\/)readme\.md$/i.test(document);
@@ -91,6 +106,16 @@ function isSiteLabel(path, document, folder, project) {
     if (project.type(resolve(above, 'conf.py'))) return true;
   }
   return false;
+}
+
+/**
+ * In the pages of a site, `../examples/basic` may be the address of another page. When the
+ * folder `../examples` exists, it is more likely to be a path.
+ */
+function isRoute(path, document, folder, project) {
+  if (!folder || isReadme(document) || /\.[^/]*$/.test(path.replace(/^(\.{1,2}\/)+/, ''))) return false;
+  const parent = resolve(folder, `${path}/..`);
+  return parent !== null && !project.type(parent);
 }
 
 /** `internal/alerts.Notify` is a name exported by the folder `internal/alerts`, as in Go. */

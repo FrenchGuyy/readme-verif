@@ -8,7 +8,7 @@ import { openProject } from '../src/project.js';
 function project(files) {
   return {
     read: (c) => files[c],
-    list: () => [...new Set(Object.keys(files).map((f) => f.split('/')[0]))],
+    list: (c = '') => [...new Set(Object.keys(files).filter((f) => !c || f.startsWith(`${c}/`)).map((f) => f.slice(c && c.length + 1).split('/')[0]))],
     folders: () => [...new Set(Object.keys(files).flatMap((f) => f.split('/').slice(0, -1).map((_, i, all) => all.slice(0, i + 1).join('/'))))],
     type: (c) => {
       if (c in files) return 'file';
@@ -87,7 +87,7 @@ test('skips HTML comments and keeps line numbers right', () => {
 
 test('resolves paths from the folder of the document', () => {
   const p = project({ ...base, 'docs/guide.md': '[a](../src/index.js) [b](src/index.js) `src/index.js`\n`npm run dev`' });
-  assert.deepEqual(check('docs/guide.md', p).map((x) => x.message), ['file "src/index.js" not found']);
+  assert.deepEqual(check('docs/guide.md', p).map((x) => x.message), ['file "src/index.js" not found (did you mean "../src/index.js"?)']);
 });
 
 test('ignore option', () => {
@@ -400,6 +400,64 @@ test('skips one-word links in the pages of a site, but not in a README', () => {
 
 test('ignores an item written in full', () => {
   assert.deepEqual(linesOf('`npm run no` [a](docs/no.md)\n`npm run other`', { ignore: ['npm run no', './docs/no.md'] }), [2]);
+});
+
+// Found by training on 50 more projects.
+test('a verb is about every item of a list', () => {
+  assert.deepEqual(linesOf('Create `src/a.js`, `src/b.js` and `src/c.js`.\nThis writes `src/d.js` and `src/e.js`.\nWe removed `src/f.js` or `src/g.js`.'), []);
+  assert.deepEqual(linesOf('See `src/index.js` and `src/no.js`.'), [1]);
+  assert.deepEqual(linesOf('Add `src/index.js` and `src/no.js` to the list.'), [1]);
+  assert.deepEqual(linesOf('Create or update `src/a.js`.\n\nCreate a new file, `src/b.js`:'), []);
+});
+
+test('skips files that the text says are not there, in other words', () => {
+  assert.deepEqual(linesOf('It _does not_ include a `src/a.js` file.\n\nFormerly `src/b.js`.\n\nDeleting `src/c.js` is fine.\n\n(`src/d.js` deleted, for now)\n\n`src/e.js` and `src/f.js` are removed.'), []);
+  assert.deepEqual(linesOf('There is deliberately **no `npm run ci`**.\n\nIt does not use `src/no.js`.'), [3]);
+});
+
+test('skips examples and files of the original project', () => {
+  assert.deepEqual(linesOf('**Examples:** `src/logo.png` for icons, `src/font.ttf` for fonts\n\nSee upstream\'s `src/a.js`.'), []);
+  assert.deepEqual(linesOf('These examples use `src/no.js`.'), [1]);
+});
+
+test('skips more names to replace', () => {
+  assert.deepEqual(linesOf('`src/foo.js` `src/foo/bar.js` `docs/my-project/plan.md` `docs/vN-to-vM.md`'), []);
+  assert.deepEqual(linesOf('`src/food.js`\n`docs/my-projects.md`\n`src/bar-chart.js`'), [1, 2, 3]);
+});
+
+test('skips changesets, which each release deletes', () => {
+  const files = { '.changeset/config.json': '' };
+  assert.deepEqual(linesOf('`.changeset/red-dogs-run.md`\n[a](.changeset/README.md)', {}, files), [2]);
+});
+
+test('skips the addresses of other pages of a site', () => {
+  const p = (start) => project({ ...base, 'docs/react/a.md': `${start}[a](../examples/basic)\n[b](../../src/no)\n[c](../examples/no.md)` });
+  assert.deepEqual(check('docs/react/a.md', p('---\ntitle: A\n---\n')).map((x) => x.line), [5, 6]);
+  assert.deepEqual(check('docs/react/a.md', p('')).map((x) => x.line), [1, 2, 3]);
+});
+
+test('finds a script in a folder that the text does not name', () => {
+  assert.deepEqual(linesOf('Change into its directory and run `npm run web`.\n\nUse `npm run web` in the package folder.'), []);
+  assert.deepEqual(linesOf('Change into its directory and run `npm run no`.\n\nUse `npm run web`.'), [1, 3]);
+  const p = project({ ...base, 'app/package.json': '{}', 'app/README.md': 'Go into the directory and run `npm run web`.' });
+  assert.equal(check('app/README.md', p).length, 1);
+});
+
+test('suggests where a missing file may be', () => {
+  const messages = (document, text, files) => check(document, project({ ...base, ...files, [document]: text }))
+    .map((p) => p.message.match(/ not found(?: \(did you mean "(.*)"\?\))?$/)[1]);
+  const files = { 'src/new/run.js': '', 'src/util.ts': '', 'CONTRIBUTING.md': '', 'a/x/helper.js': '', 'b/y/helper.js': '', 'pkg/src/tool.js': '' };
+  // Moved, with another extension, or with other capital letters.
+  assert.deepEqual(messages('README.md', '`src/run.js` `src/util.js` [a](docs/Guide.md)', files), ['src/new/run.js', 'src/util.ts', 'docs/guide.md']);
+  // Written the way the document would.
+  assert.deepEqual(messages('pkg/README.md', '[a](./CONTRIBUTING.md) [b](/docs/run.js) `src/old/tool.js`', { ...files, 'pkg/package.json': '{}' }),
+    ['pkg/src/tool.js', '../CONTRIBUTING.md', '/src/new/run.js']);
+  assert.deepEqual(messages('pkg/README.md', '`lib/old/tool.js`', { 'pkg/lib/new/tool.js': '' }), ['lib/new/tool.js']);
+  // Several files with this name: the path that looks the most like the old one, or nothing.
+  assert.deepEqual(messages('README.md', '`src/helper.js` `src/y/helper.js`', files), [undefined, 'b/y/helper.js']);
+  // Names that many folders have need more than the name.
+  assert.deepEqual(messages('README.md', '[a](docs/index.js) [b](docs/new) [c](lib/new/index.js)', { 'src/new/index.js': '' }), [undefined, undefined, 'src/new/index.js']);
+  assert.deepEqual(messages('README.md', '`src/old/types.js` `src/only.js` `src/data.js`', { 'other/src/types.js': '', 'test/fixtures/only.js': '', 'src/data.css': '', 'src/data/a.js': '' }), [undefined, undefined, undefined]);
 });
 
 test('lists the folders of a project, without Git\'s own', () => {

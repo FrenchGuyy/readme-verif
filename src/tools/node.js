@@ -9,6 +9,9 @@ const COMMON_SCRIPTS = new Set([
   'typecheck', 'type-check', 'watch', 'serve', 'preview', 'clean', 'docs', 'coverage', 'e2e',
 ]);
 
+// The text may also mean a folder without naming it: "change into its directory and run ...".
+const UNNAMED_FOLDER = /\b(?:in|into|inside|from)\s+(?:the|its|each|their|any|that)\s+(?:(?:package|example|app|module|workspace|plugin)(?:['’]s)?\s+)?(?:folder|directory)\b/i;
+
 export function parse(text) {
   const commands = /(?<![\w.@\/-])(npm|pnpm|yarn)\s+([^#]*?)(?=\s(?:npm|pnpm|yarn)\s|#|$)/g;
   return [...text.matchAll(commands)]
@@ -90,6 +93,8 @@ export function check(item, folder, project) {
   const places = [...item.sentence.matchAll(/\b(?:in|inside|under|from)\s+(?:the\s+)?["'`*]*([\w@./-]+)/gi)].map((m) => m[1]);
   if (!cds.length && places.length
     && isNamed(project.folders().filter((f) => hasScript(f, name, project)), places.join(' '))) return null;
+  // But in a package with its own docs, it is the folder of these docs.
+  if (!cds.length && !current && UNNAMED_FOLDER.test(item.sentence) && project.folders().some((f) => hasScript(f, name, project))) return null;
   return `command "${command}" does not exist (available: ${listNames(Object.keys(scripts))})`;
 }
 

@@ -4,6 +4,8 @@ import { inSubmodule } from './git.js';
 // Usually generated, so missing from the repository without that being a mistake.
 export const GENERATED_FOLDERS = ['node_modules', 'dist', 'build', 'coverage'];
 
+const TEMPLATE = /template/i;
+
 /** Joins two paths. Returns null when the result is outside the project. */
 export function resolve(base, next) {
   const parts = base ? base.split('/') : [];
@@ -41,6 +43,20 @@ export function mentionedFolders({ mentions = [] }, folder, project) {
   return [...mentions]
     .flatMap((name) => [resolve(folder, name), resolve('', name)])
     .filter((f) => f && project.type(f) === 'folder');
+}
+
+/**
+ * Tells if `path` probably starts from a folder that the document is not in: one that
+ * the section names ("the editor-ui package reads `src/routes.ts`"), or a template,
+ * whose files end up in the reader's project.
+ */
+export function startsElsewhere(path, folder, { text }, project) {
+  const holders = project.folders().filter((f) => project.type(resolve(f, path)));
+  // A path found in many folders, such as src/index.ts, says nothing about which one is meant.
+  if (holders.length > 3) return false;
+  const words = new Set(text.toLowerCase().split(/[^\w.-]+/).map((word) => word.replace(/^\.+|\.+$/g, '')));
+  return holders.some((f) => words.has(f.slice(f.lastIndexOf('/') + 1).toLowerCase())
+    || (TEMPLATE.test(f) && !TEMPLATE.test(folder)));
 }
 
 /** Lists names for a message, without flooding the terminal. */

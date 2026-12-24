@@ -1,12 +1,15 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { fileURLToPath } from 'node:url';
 import { check } from '../src/check.js';
+import { openProject } from '../src/project.js';
 
 // Fake project held in memory: { path: content }.
 function project(files) {
   return {
     read: (c) => files[c],
     list: () => [...new Set(Object.keys(files).map((f) => f.split('/')[0]))],
+    folders: () => [...new Set(Object.keys(files).flatMap((f) => f.split('/').slice(0, -1).map((_, i, all) => all.slice(0, i + 1).join('/'))))],
     type: (c) => {
       if (c in files) return 'file';
       return c === '' || Object.keys(files).some((f) => f.startsWith(`${c}/`)) ? 'folder' : null;
@@ -251,4 +254,53 @@ test('skips code in the text of a link, and files the reader has to create', () 
 test('without a package.json at the root, a script may come from another folder', () => {
   const files = { 'site/package.json': '{"scripts":{"build":"x"}}', 'README.md': '`npm run build`\n`npm run no`' };
   assert.deepEqual(check('README.md', project(files)).map((p) => p.line), [2]);
+});
+
+// False alarms found on n8n, Backstage, Medusa and other large projects.
+test('a path in backticks may start from another folder that the section names', () => {
+  const files = { 'client/src/routes.ts': '', 'src/a.js': '' };
+  assert.deepEqual(linesOf('The client package reads\n`src/routes.ts`.', {}, files), []);
+  assert.deepEqual(linesOf('# Client\n# Other\nSee `src/routes.ts`.', {}, files), [3]);
+  assert.deepEqual(linesOf('The client package reads `src/no.ts` and [this](src/routes.ts).', {}, files), [1, 1]);
+  // Found in too many folders to tell which one is meant.
+  const common = Object.fromEntries(['client', 'b', 'c', 'd'].map((f) => [`${f}/src/main.ts`, '']));
+  assert.deepEqual(linesOf('The client starts, see `src/main.ts`.', {}, common), [1]);
+});
+
+test('a path in backticks may be a file that a template gives to the reader', () => {
+  const files = { 'cli/templates/app/src/routes.ts': '', 'cli/templates/app/README.md': 'See `src/routes.ts`, `src/no.ts`.' };
+  assert.deepEqual(linesOf('Open `src/routes.ts`.\nOpen `src/no.ts`.', {}, files), [2]);
+  // The docs of a template are about their own files.
+  const p = project({ ...files, 'cli/templates/b/src/a.ts': '', 'cli/templates/b/README.md': 'See `src/routes.ts`.' });
+  assert.deepEqual(check('cli/templates/b/README.md', p).map((x) => x.line), [1]);
+});
+
+test('skips files of the reader and examples', () => {
+  assert.deepEqual(linesOf('In your `src/no.js`. In your plugin\'s `src/no.js`. A helper (e.g. `src/no.js`). For example `src/no.js`.'), []);
+  assert.deepEqual(linesOf('Create a file called `src/no.js`.\nCreate a file\nnamed `src/no.js`.'), []);
+  assert.deepEqual(linesOf('Your app reads `src/no.js`.\nOur `src/no.js` is an example.\nAdd to `src/no.js`.'), [1, 2, 3]);
+});
+
+test('skips what the text itself says is missing', () => {
+  assert.deepEqual(linesOf('It replaces `npm run no`; this one replaces\n`npm run old`. There is no `src/no.js`.'), []);
+  assert.deepEqual(linesOf('`src/no.js`, which is gone. The `npm run no` script was removed. `src/no.js` no longer exists. `src/no.js` doesn\'t exist.'), []);
+  assert.deepEqual(linesOf('Replace the text in `src/no.js`.\n`npm run no` is faster.\nThere is no need for `npm run no`.\nRemove `src/no.js`.'), [1, 2, 3, 4]);
+});
+
+test('skips commands that must not be run', () => {
+  assert.deepEqual(linesOf('You MUST NOT run builds with `npm run no`, `npm run no2`. Never use `npm run no`.'), []);
+  assert.deepEqual(linesOf('Do not run it. Use `npm run no`.\nNever edit `src/no.js`.'), [1, 2]);
+});
+
+test('skips GitHub pages and shortened paths', () => {
+  const p = project({ ...base, 'docs/page.md': '[a](../blob/main/no.md) `src/...js`\n[c](../blobs/no.md)' });
+  assert.deepEqual(check('docs/page.md', p).map((x) => x.line), [2]);
+  // A web address with extra parentheses is a broken link.
+  assert.deepEqual(linesOf('[a]: (https://x.y/no.md)'), [1]);
+});
+
+test('lists the folders of a project, without Git\'s own', () => {
+  const folders = openProject(fileURLToPath(new URL('..', import.meta.url))).folders();
+  assert.ok(folders.includes('src/tools') && folders.includes('.github/workflows'));
+  assert.ok(!folders.some((f) => f === '' || /^(\.git|node_modules)(\/|$)/.test(f)));
 });

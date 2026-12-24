@@ -7,6 +7,7 @@ function project(files) {
   return {
     read: (c) => files[c],
     list: () => [...new Set(Object.keys(files).map((f) => f.split('/')[0]))],
+    folders: () => [...new Set(Object.keys(files).flatMap((f) => f.split('/').slice(0, -1).map((_, i, all) => all.slice(0, i + 1).join('/'))))],
     type: (c) => {
       if (c in files) return 'file';
       return c === '' || Object.keys(files).some((f) => f.startsWith(`${c}/`)) ? 'folder' : null;

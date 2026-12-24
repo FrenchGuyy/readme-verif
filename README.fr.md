@@ -21,7 +21,7 @@ L'outil affiche ses messages en anglais. Il lit seulement les fichiers : il n'ex
 Il faut [Node.js](https://nodejs.org) 18 ou plus récent et Git. Dans un terminal, allez à la racine de votre projet (le dossier qui contient son README), puis lancez :
 
 ```bash
-npx --allow-git=all github:FrenchGuyy/readme-verif#v0.2.3
+npx --allow-git=all github:FrenchGuyy/readme-verif#v0.2.4
 ```
 
 La première fois, npx demande s'il peut télécharger l'outil : répondez `y`. L'option `--allow-git=all` permet à npm 12 et aux versions suivantes de lancer un outil depuis GitHub. Elle ne vaut que pour cette commande et ne change pas vos réglages npm.
@@ -29,19 +29,19 @@ La première fois, npx demande s'il peut télécharger l'outil : répondez `y`. 
 Cette commande vérifie le README. Pour vérifier d'autres fichiers, indiquez-les, en remplaçant `docs/guide.md` par les vôtres. Indiquez seulement des fichiers présents : s'il en manque un, l'outil s'arrête avec une erreur `file not found`.
 
 ```bash
-npx --allow-git=all github:FrenchGuyy/readme-verif#v0.2.3 README.md docs/guide.md
+npx --allow-git=all github:FrenchGuyy/readme-verif#v0.2.4 README.md docs/guide.md
 ```
 
 L'outil marche aussi avec les fichiers d'instructions pour agents IA, comme `CLAUDE.md` ou `AGENTS.md`. Quand ils ne sont plus à jour, ils induisent l'agent en erreur :
 
 ```bash
-npx --allow-git=all github:FrenchGuyy/readme-verif#v0.2.3 README.md CLAUDE.md
+npx --allow-git=all github:FrenchGuyy/readme-verif#v0.2.4 README.md CLAUDE.md
 ```
 
 Pour ne pas signaler un élément, ajoutez `--ignore` suivi de son nom, sans `npm run` ni `make`. Répétez l'option pour chaque élément :
 
 ```bash
-npx --allow-git=all github:FrenchGuyy/readme-verif#v0.2.3 --ignore start --ignore docs/guide.md
+npx --allow-git=all github:FrenchGuyy/readme-verif#v0.2.4 --ignore start --ignore docs/guide.md
 ```
 
 Le code de sortie est 0 si tout va bien, 1 si des problèmes ont été trouvés, et 2 si l'outil n'a pas pu travailler, par exemple à cause d'un fichier absent.
@@ -63,7 +63,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-      - uses: FrenchGuyy/readme-verif@v0.2.3
+      - uses: FrenchGuyy/readme-verif@v0.2.4
 ```
 
 Les erreurs s'affichent sur les lignes du README à corriger.
@@ -71,7 +71,7 @@ Les erreurs s'affichent sur les lignes du README à corriger.
 Pour choisir les fichiers ou ignorer des éléments, remplacez la dernière ligne par ce bloc. Toutes les options sont facultatives, avec un élément par ligne :
 
 ```yaml
-      - uses: FrenchGuyy/readme-verif@v0.2.3
+      - uses: FrenchGuyy/readme-verif@v0.2.4
         with:
           files: |
             README.md
@@ -93,6 +93,8 @@ Si votre projet n'est pas à la racine du dépôt, ajoutez `working-directory` a
 - **Les fichiers** visés par les liens et les images, et les chemins entre accents graves qui commencent par un dossier du projet et finissent par une extension. Les majuscules comptent, comme sur GitHub.
 
 Ne sont pas vérifiés : les adresses web, les ancres (`#section`), les formes courtes de npm (`npm test`, `npm start`), les autres outils comme bun, les commandes visant un autre dossier par une option (`--prefix`, `--workspace`, `--filter`), les dossiers générés, et les fichiers que Git ignore ou garde dans un sous-module.
+
+L'outil laisse aussi de côté ce que le texte dit lui-même absent (« `old.js` was removed ») et les commandes qu'il dit de ne pas lancer. Il ne reconnaît ces phrases qu'en anglais.
 
 L'outil est surtout fait pour le README et les fichiers d'instructions pour agents IA. Dans un tutoriel, il peut signaler à tort des commandes ou des fichiers qui concernent le projet du lecteur : utilisez alors `--ignore`.
 

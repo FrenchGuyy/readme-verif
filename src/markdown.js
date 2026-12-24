@@ -13,7 +13,8 @@ const SHELL_LANGUAGES = new Set([
  * `tool` is a key of `tools`, which may add its own properties. `cds` holds the
  * `cd` commands that come earlier in the same block, as { path, created }. When the
  * reader may have gone back to the first folder since, `newCds` holds the later ones.
- * `mentions` is the set of names written as code in the same section of the document.
+ * `mentions` is the set of names written as code in the same section of the document,
+ * and `section.text` is the text of that section.
  */
 export function extract(text) {
   const items = [];
@@ -21,6 +22,8 @@ export function extract(text) {
   const lastCommentEnd = lines.findLastIndex((l) => l.includes('-->'));
   let inComment = false;
   let mentions = new Set();
+  let section = { text: '' };
+  let previous = ''; // the line before, when it belongs to the same paragraph
   let block = null; // current code block: { fence, shell, pending, ...newBlock() }
 
   const flush = () => {
@@ -52,11 +55,16 @@ export function extract(text) {
     if (fence) {
       const language = fence[2].trim().split(/[\s{]/)[0].toLowerCase();
       const quoted = /^\s*>/.test(content);
+      previous = '';
       block = { fence: fence[1], shell: SHELL_LANGUAGES.has(language), quoted, pending: null, ...newBlock() };
       return;
     }
 
-    if (/^#{1,6}\s/.test(content)) mentions = new Set();
+    if (/^#{1,6}\s/.test(content)) {
+      mentions = new Set();
+      section = { text: '' };
+    }
+    section.text += `${content}\n`;
     // Take inline code out before looking for links.
     const codes = findCodes(content);
     let rest = '';
@@ -64,10 +72,14 @@ export function extract(text) {
     for (const { code, start, end } of codes) {
       // A section rarely names many folders, so the first ones are enough.
       if (mentions.size < 50 && /^[\w@./-]+$/.test(code)) mentions.add(code);
-      items.push(...findCommands(code, newBlock(), line, mentions));
-      if (looksLikePath(code) && !isLinkText(content, start, end)
-        && !TO_CREATE.test(content.slice(Math.max(0, start - 80), start))) {
-        items.push({ type: 'code', path: code, line });
+      // A limit keeps very long lines fast.
+      const before = `${start < 120 ? previous.slice(-120) : ''} ${content.slice(Math.max(0, start - 120), start)}`.slice(-120);
+      if (!MISSING_BEFORE.test(before) && !MISSING_AFTER.test(content.slice(end, end + 60))) {
+        if (!NOT_TO_RUN.test(before)) items.push(...findCommands(code, newBlock(), line, mentions));
+        if (looksLikePath(code) && !isLinkText(content, start, end)
+          && !TO_CREATE.test(before) && !OF_READER.test(before)) {
+          items.push({ type: 'code', path: code, line, section });
+        }
       }
       rest += `${content.slice(position, start)} `;
       position = end;
@@ -77,6 +89,7 @@ export function extract(text) {
       const path = toLocalPath(target);
       if (path) items.push({ type: 'link', path, line });
     }
+    previous = content.trim() && !/^#{1,6}\s/.test(content) ? content : '';
   });
   flush();
   return items;
@@ -149,7 +162,18 @@ function removeComments(text, inComment, canContinue) {
 }
 
 // Words before the path of a file that the reader has to create: "create a file at `x`".
-const TO_CREATE = /\b(?:(?:creat(?:e|es|ing)|add)\s+(?:(?:a|an|the|new|file)\s+)*|(?:creat(?:e|es|ing)|add)\b[^`.;,()]{0,40}(?:\sat|:)\s+|(?:installed\s+to|into\s+your)\s+)$/i;
+const TO_CREATE = /\b(?:(?:creat(?:e|es|ing)|add)\s+(?:(?:a|an|the|new|file)\s+)*|(?:creat(?:e|es|ing)|add)\b[^`.;,()]{0,40}(?:\sat|:)\s+|(?:creat(?:e|es|ing)|add)\b[^`.;,()]{0,40}\s(?:called|named)\s+|installed\s+to\s+)$/i;
+
+// Words before a file of the reader's project: "in your `x`", "your plugin's `x`", "e.g. `x`".
+const OF_READER = /(?:\byour(?:\s+[\w-]+['’]s)?|\be\.g\.,?|\bfor example,?(?:\s+as)?)\s+$/i;
+
+// Words around something that the text itself says is missing: "replaces `x`", "there is
+// no `x`", "`x` was removed".
+const MISSING_BEFORE = /\b(?:replace[sd]|removed|deleted|renamed|there\s+(?:is|was)\s+no|(?:has|have)\s+no|no\s+longer\s+an?y?)\s+(?:the\s+)?$/i;
+const MISSING_AFTER = /^(?:\s+(?:file|script|command|folder))?,?\s+(?:(?:which|that)\s+)?(?:(?:is|was|were|has\s+been)\s+(?:gone|removed|deleted|renamed)|no\s+longer\s+exists?|does\s*n[o'’]t\s+exist)\b/i;
+
+// Words before a command that must not be run, or before a list of them.
+const NOT_TO_RUN = /\b(?:must\s+not|do\s+not|don['’]t|never)\s+(?:run|use)\b[^.;:`]*(?:`[^`]*`(?:,|,?\s+(?:or|and))\s+)*$/i;
 
 // Commands that create a new project, which `cd` then enters.
 const GENERATOR = /(?:^|\s)(?:npx|bunx|degit|(?:npm|yarn|pnpm|bun)\s+(?:create|init|dlx)|(?:ng|nest|vue|cargo|rails)\s+(?:new|create))\s/;

@@ -1,6 +1,7 @@
 // Read-only access to the project's files. Paths are relative to its root.
 import { readFileSync, readdirSync, statSync } from 'node:fs';
 import { join } from 'node:path';
+import { GENERATED_FOLDERS } from './paths.js';
 
 export function openProject(root) {
   const cache = new Map();
@@ -14,12 +15,27 @@ export function openProject(root) {
     }
     return cache.get(folder);
   };
+  let folders;
 
   return {
     read: (path) => readFileSync(join(root, path), 'utf8'),
 
     /** Names found at the project root. */
     list: () => [...namesIn(root)],
+
+    /** Folders of the project, except generated ones, starting with the ones nearest to the root. */
+    folders() {
+      if (!folders) {
+        folders = [''];
+        // The list grows during the loop. A limit keeps huge projects fast.
+        for (const folder of folders) {
+          for (const name of subfolders(join(root, folder), cache)) folders.push(folder ? `${folder}/${name}` : name);
+          if (folders.length > 10_000) break;
+        }
+        folders.shift();
+      }
+      return folders;
+    },
 
     /** 'file', 'folder', or null if the path does not exist. */
     type(path) {
@@ -37,4 +53,17 @@ export function openProject(root) {
       }
     },
   };
+}
+
+/** Also fills the cache of names. Links to folders are left out, since they could loop. */
+function subfolders(folder, cache) {
+  try {
+    const entries = readdirSync(folder, { withFileTypes: true });
+    cache.set(folder, new Set(entries.map((entry) => entry.name)));
+    return entries
+      .filter((entry) => entry.isDirectory() && !GENERATED_FOLDERS.includes(entry.name) && entry.name !== '.git')
+      .map((entry) => entry.name);
+  } catch {
+    return [];
+  }
 }

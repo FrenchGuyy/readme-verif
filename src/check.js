@@ -1,11 +1,14 @@
 // Compares what the documentation says with what the project contains.
 import { inSubmodule, isIgnored } from './git.js';
 import { extract } from './markdown.js';
-import { GENERATED_FOLDERS, resolve } from './paths.js';
+import { GENERATED_FOLDERS, resolve, startsElsewhere } from './paths.js';
 import { tools } from './tools/index.js';
 
-// Names to replace, such as vX.Y.Z.md, RFC-NNNN.md, YYYY-MM-DD.md, your-app/ or a/.../b.
-const PLACEHOLDER = /(^|[^A-Za-z])(v?X\.Y|N{3,}|X{3,}|YYYY)(?![A-Za-z])|(^|\/)(your[-_]|\.\.\.(\/|$))/;
+// Names to replace, such as vX.Y.Z.md, RFC-NNNN.md, YYYY-MM-DD.md, your-app/, a/.../b or src/...js.
+const PLACEHOLDER = /(^|[^A-Za-z])(v?X\.Y|N{3,}|X{3,}|YYYY)(?![A-Za-z])|(^|\/)(your[-_]|\.\.\.)/;
+
+// Pages of the repository on GitHub, such as ../blob/main/README.md.
+const GITHUB_PAGE = /^(\.\.\/)+(blob|tree)\//;
 
 /**
  * Checks one document. `project` gives access to the files (see project.js).
@@ -33,8 +36,8 @@ function checkCommand(item, folder, project) {
   return message;
 }
 
-function checkPath({ type, path }, document, folder, project) {
-  if (PLACEHOLDER.test(path)) return null;
+function checkPath({ type, path, section }, document, folder, project) {
+  if (PLACEHOLDER.test(path) || GITHUB_PAGE.test(path)) return null;
 
   const absolute = path.startsWith('/');
   // `/page` starts at the repository root on GitHub, but at the site root in published
@@ -58,6 +61,7 @@ function checkPath({ type, path }, document, folder, project) {
     if (candidate.split('/').some((part) => GENERATED_FOLDERS.includes(part))) return null;
     if (isIgnored(candidate, project) || inSubmodule(candidate, project)) return null;
   }
+  if (type === 'code' && startsElsewhere(path, folder, section, project)) return null;
   return `file "${path}" not found`;
 }
 

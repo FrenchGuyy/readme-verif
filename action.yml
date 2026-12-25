@@ -6,7 +6,7 @@ branding:
   color: purple
 inputs:
   files:
-    description: Markdown files to check, one per line. Defaults to the README.
+    description: Markdown files to check, one per line, or patterns such as docs/**/*.md. Defaults to the README.
     required: false
   ignore:
     description: Scripts or files not to report, one per line.

@@ -460,6 +460,66 @@ test('suggests where a missing file may be', () => {
   assert.deepEqual(messages('README.md', '`src/old/types.js` `src/only.js` `src/data.js`', { 'other/src/types.js': '', 'test/fixtures/only.js': '', 'src/data.css': '', 'src/data/a.js': '' }), [undefined, undefined, undefined]);
 });
 
+test('an ignored folder does not hide the files with a similar name', () => {
+  const files = { '.gitignore': 'build*/\npkg/*/*/\n', 'docs/a.md': '', 'pkg/a/b.js': '' };
+  assert.deepEqual(linesOf('[a](docs/building.md)\n\n[b](pkg/a/c.js)', {}, files), [1, 3]);
+  assert.deepEqual(linesOf('[a](docs/build-x) [b](docs/build-x/a.md) [c](pkg/a/new/c.js)', {}, files), []);
+  // `!*/` keeps every folder, even one that another rule ignores.
+  assert.deepEqual(linesOf('[a](lib/tool/b.md) [b](lib/tool)', {}, { '.gitignore': 'tool\n!*/\n', 'lib/tool/a.md': '' }), [1]);
+});
+
+// Found by training on 118 more projects.
+test('skips the addresses of pages, as many sites write them', () => {
+  const files = { 'docs/set-up/install.md': '', 'docs/tutorials/1_first.ipynb': '', 'docs/clients/index.md': '' };
+  const links = (document, text) => check(document, project({ ...base, ...files, [document]: text })).map((p) => p.line);
+  // docs/set-up/docker.md becomes docs/set-up/docker/, so `../install/` is the page next to it.
+  assert.deepEqual(links('docs/set-up/docker.md', '[a](../install/) [b](../install#x) [c](../../clients/)\n\n[d](../missing/)'), [3]);
+  assert.deepEqual(links('docs/README.md', '[a](tutorials/1_first)\n\n[b](tutorials/2_second)'), [3]);
+  assert.deepEqual(links('README.md', '[a](./button?tab=api) [b](docs/no.md?raw=true)\n\n[c](./button)'), [1, 3]);
+});
+
+test('skips links that are not about files', () => {
+  assert.deepEqual(linesOf('| calls [name](a,b) |'), []);
+  const docs = (text) => check('docs/Api.md', project({ ...base, 'docs/Api.md': text })).length;
+  assert.equal(docs('[[Back to Model list]](no/README.md#documentation-for-models) [[Back to README]](no/README.md)'), 0);
+  assert.equal(docs('[Back to README](no/README.md)'), 1);
+});
+
+test('finds the images that Hugo keeps in static/', () => {
+  const p = project({ 'content/posts/a.md': '![x](a.png)\n\n![y](b.png)', 'static/posts/a.png': '' });
+  assert.deepEqual(check('content/posts/a.md', p).map((x) => x.line), [3]);
+});
+
+test('only checks the links in the docs of older versions', () => {
+  const text = '`src/gone.js` and `npm run gone`\n\n[a](gone.md)';
+  assert.deepEqual(check('docs/versioned_docs/version-1.0/a.md', project({ ...base, 'docs/versioned_docs/version-1.0/a.md': text })).map((x) => x.line), [3]);
+});
+
+test('knows more words for files to create, and for examples', () => {
+  assert.deepEqual(linesOf('Create debug files like `src/debug.js`.\n\nAdd a new source file called `src/a.js`.\n\nCall the file `src/b.js`.\n\nTake it and copy it to `src/c.js`.'), []);
+  assert.deepEqual(linesOf('`src/**.js` does not match `src/x/a.js`, but `src/*.js` matches `src/b.js`.\n\nIt must match `src/no.js`.\n\nFor `src/Foo.js`, add a test.'), [3]);
+});
+
+test('skips commands in a folder to choose, or in another project', () => {
+  const files = { 'examples/a/package.json': '{}' };
+  assert.deepEqual(linesOf(block('cd examples/<name>', 'npm run no'), {}, files), []);
+  assert.deepEqual(linesOf(block('cd examples/path-to-example', 'npm run no'), {}, files), []);
+  assert.deepEqual(linesOf(block('cd ../my-app && npm run no'), {}, files), []);
+  // But a folder that does not exist, or the project itself, still counts.
+  assert.deepEqual(linesOf(block('cd examples/old', 'npm run no'), {}, files), [3]);
+  assert.deepEqual(linesOf(block('cd /path/to/your-project', 'npm run no'), {}, files), [3]);
+  assert.deepEqual(linesOf(block('cd client', 'npm run no', 'cd ../examples/a', 'npm run no'), {}, files), [3, 5]);
+});
+
+test('finds the folder of a command in the link of a title', () => {
+  const files = { 'web/package.json': '{"scripts":{"web":""}}' };
+  assert.deepEqual(linesOf('### [The website](./web)\n\nRun `npm run web`.\n\n### Other\n\nRun `npm run web`.', {}, files), [7]);
+});
+
+test('skips the version that yarn prints', () => {
+  assert.deepEqual(linesOf(block('yarn run v1.22.19', 'yarn run no')), [3]);
+});
+
 test('lists the folders of a project, without Git\'s own', () => {
   const folders = openProject(fileURLToPath(new URL('..', import.meta.url))).folders();
   assert.ok(folders.includes('src/tools') && folders.includes('.github/workflows'));

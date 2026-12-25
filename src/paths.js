@@ -6,6 +6,9 @@ export const GENERATED_FOLDERS = ['node_modules', 'dist', 'build', 'coverage'];
 
 const TEMPLATE = /template/i;
 
+// A folder to choose, as in `cd examples/<name>` or `cd packages/your-package`.
+const TO_CHOOSE = /[<>{}*]|(^|\/)(path-to|your|my|some)[-_]|NAME/;
+
 /** Joins two paths. Returns null when the result is outside the project. */
 export function resolve(base, next) {
   const parts = base ? base.split('/') : [];
@@ -26,11 +29,17 @@ export function resolve(base, next) {
 export function followCds(folder, { cds, home = '' }, project) {
   let current = folder;
   for (const { path, created } of cds) {
-    const known = [resolve(current, path), resolve('', path)]
+    const outside = /^(\.\.\/)+[\w.-]/.test(path) && resolve(current, path) === null;
+    // After an unknown folder, `cd ../web` may still be about web/.
+    const known = [resolve(current, path), resolve('', path), outside ? resolve('', path.replace(/^(\.\.\/)+/, '')) : null]
       .find((f) => f !== null && project.type(f) === 'folder');
     if (known === undefined) {
       const name = path.split('/').filter(Boolean).pop();
       if (created || GENERATED_FOLDERS.includes(name) || /^\/(usr|opt|tmp|var|etc)\//.test(path)) return null;
+      // Another project, next to this one.
+      if (outside) return null;
+      const first = path.match(/^(?:\.\/)*([\w-][^/]*)\/./)?.[1];
+      if (first && TO_CHOOSE.test(path) && [current, ''].some((f) => project.type(resolve(f, first)) === 'folder')) return null;
     }
     // Unknown folder: usually `cd my-project` after a git clone, so the root.
     current = known ?? home;
@@ -60,7 +69,7 @@ export const isTemplate = (folder) => TEMPLATE.test(folder);
 
 // What is found in more folders than this, such as src/index.ts, says nothing about
 // which one is meant.
-const MANY = 3;
+export const MANY = 3;
 
 /** Tells if some text names one of these folders. */
 export function isNamed(folders, text) {

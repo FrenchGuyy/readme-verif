@@ -23,6 +23,17 @@ export function openProject(root) {
     /** Names found in a folder, by default the project root. */
     list: (folder = '') => [...namesIn(join(root, folder))],
 
+    /** Names of the files and folders found in a folder, without links, which could loop. */
+    entries(folder) {
+      try {
+        const entries = readdirSync(join(root, folder), { withFileTypes: true });
+        const names = (list) => list.map((entry) => entry.name);
+        return { files: names(entries.filter((e) => e.isFile())), folders: names(entries.filter((e) => e.isDirectory())) };
+      } catch {
+        return { files: [], folders: [] };
+      }
+    },
+
     /** Folders of the project, except generated ones, starting with the ones nearest to the root. */
     folders() {
       if (!folders) {

@@ -15,19 +15,27 @@ export function isIgnored(path, project) {
   // A path is ignored when one of its folders is, so start from the top.
   for (let end = 1; end <= parts.length; end++) {
     const current = parts.slice(0, end).join('/');
-    if (!ignored.has(current)) ignored.set(current, matchesRules(parts.slice(0, end), project));
-    if (ignored.get(current)) return true;
+    const isFile = end === parts.length && looksLikeFile(current, project);
+    const key = isFile ? current : `${current}/`;
+    if (!ignored.has(key)) ignored.set(key, matchesRules(parts.slice(0, end), isFile, project));
+    if (ignored.get(key)) return true;
   }
   return false;
 }
 
+/** A missing path could be a file or a folder: an extension means a file. */
+function looksLikeFile(path, project) {
+  const type = project.type(path);
+  return type ? type === 'file' : /[^/]\.[a-z][a-z\d]{0,9}$/i.test(path);
+}
+
 /** The last rule that fits wins, and the deepest .gitignore is read last. */
-function matchesRules(parts, project) {
+function matchesRules(parts, isFile, project) {
   let ignored = false;
   for (let start = 0; start < parts.length; start++) {
     const inside = parts.slice(start);
     for (const rule of readRules(parts.slice(0, start).join('/'), project)) {
-      if (rule.negated === ignored && matchParts(rule.parts, inside)) ignored = !ignored;
+      if (rule.negated === ignored && !(isFile && rule.folderOnly) && matchParts(rule.parts, inside)) ignored = !ignored;
     }
   }
   return ignored;
@@ -62,25 +70,25 @@ function parseRule(line, folder) {
   if (!text || text.startsWith('#')) return null;
   const negated = text.startsWith('!');
   if (negated) text = text.slice(1);
-  // `name/` only means folders, but a missing path could be either.
+  const folderOnly = text.endsWith('/');
   text = text.replace(/\/+$/, '');
   if (!text) return null;
   // At the root, `*` ignores everything, to then list what to keep. It would hide
   // every mistake.
-  if (!folder && /^[*/]+$/.test(text)) return null;
+  if (!folder && !negated && /^[*/]+$/.test(text)) return null;
   // Without a slash, a rule applies at any depth.
   const parts = text.includes('/') ? text.replace(/^\//, '').split('/') : ['**', text];
-  return { negated, parts: parts.map(parseName) };
+  return { negated, folderOnly, parts: parts.map(parseName) };
 }
 
 /** Splits a name that holds special characters into a list. Others stay as text. */
-function parseName(name) {
+export function parseName(name) {
   return name !== '**' && /[*?[\\]/.test(name) ? name.match(/\[[^\]]+\]|\\?./gsu) : name;
 }
 
-const matchParts = (pattern, parts) => wildcard(pattern, parts, '**', matchName);
+export const matchParts = (pattern, parts) => wildcard(pattern, parts, '**', matchName);
 
-function matchName(pattern, name) {
+export function matchName(pattern, name) {
   if (typeof pattern === 'string') return pattern === name;
   return wildcard(pattern, [...name], '*', matchCharacter);
 }

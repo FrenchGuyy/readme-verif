@@ -4,6 +4,7 @@ import { report, run } from '../src/run.js';
 const HELP = `Usage: readme-verif [files...] [--ignore name]
 
 Run it from the root of your project. Checks README.md when no file is given.
+To check many files, use a pattern in quotes: "docs/**/*.md"
 
   --ignore name   do not report this script or file (can be repeated)
   -h, --help      show this help

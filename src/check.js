@@ -1,13 +1,17 @@
 // Compares what the documentation says with what the project contains.
 import { inSubmodule, isIgnored } from './git.js';
+import { findAnchors } from './headings.js';
 import { extract } from './markdown.js';
 import { GENERATED_FOLDERS, resolve, startsElsewhere } from './paths.js';
-import { pathFrom, suggest } from './suggest.js';
+import { filesByName, pathFrom, suggest } from './suggest.js';
 import { tools } from './tools/index.js';
 
 // Names to replace, such as vX.Y.Z.md, RFC-NNNN.md, YYYY-MM-DD.md, 1.MINOR.md, PLUGIN_NAME.js,
 // your-app/, my-app/, foo.js, a/.../b or src/...js.
-const PLACEHOLDER = /(^|[^A-Za-z])v?(X\.Y|(?<=v)N|N{3,}|X{3,}|YYYY|MAJOR|MINOR)(?![A-Za-z])|[A-Z]_NAME(?![A-Za-z])|(^|\/)(your[-_]|\.\.\.|(my[-_](app|project|plugin|package|component|feature|skill)|[Ff]oo|bar|baz)(?![\w-]))/;
+const PLACEHOLDER = /(^|[^A-Za-z])v?(X\.Y|(?<=v)N|N{3,}|X{3,}|YYYY|MAJOR|MINOR)(?![A-Za-z])|[A-Z]_(?:NAME|TYPE|URL)(?![A-Za-z])|^\[[A-Z][A-Z_]*\]$|(^|\/)(your[-_]|\.\.\.|(my[-_](app|project|plugin|package|component|feature|skill)|[Ff]oo|[Bb]ar|[Bb]az)(?![\w-]))/;
+
+// In a text, also example.md, my_plugin.py or X.glsl. A link usually leads to a real file.
+const EXAMPLE_FILE = /(^|\/)(?:(?:example|you|X)\.|my[-_][\w-]+\.(?!md$))\w+$/;
 
 // Changesets describe the next release, which deletes them.
 const CHANGESET = /(^|\/)\.changeset\/(?!readme)[\w-]+\.md$/i;
@@ -21,8 +25,22 @@ const PAGE = /^\uFEFF?---\r?\n(?:.*\r?\n){0,20}?(?:id|title|sidebar\w*):/;
 // Docusaurus keeps the docs of older versions, which mention what these versions had.
 const OLD_VERSION = /(^|\/)\w*versioned_docs\/version-/;
 
+// Plans, decisions, release notes and dated notes describe the project at another time.
+const OTHER_TIME = /(^|\/)(?:plans?|brainstorms?|proposals?|rfcs?|adrs?|decisions|archived?|backlog|completed|openspec|tickets|research|investigations?)\/|[-_](?:plan|archive)\.md$|(?:release[-_]?notes|changelog)(?:\/|[^/]*\.md$)|(^|\/)(?:roadmap|plan)s?(?![a-z])[^/]*\.md$|(^|[^\d])20\d\d(?<mark>[-_.]?)[01]\d\k<mark>[0-3]\d(?!\d)/i;
+
+// The Markdown files of a test folder are often data, except those written for people,
+// such as README.md or TESTING.md.
+const TEST_DATA = /(^|\/)(?:tests?|__tests__)\/(?:.*\/)?(?!(?:readme|agents|claude|gemini|contributing|testing)\b)(?![A-Z][A-Z_-]+\.md$)[^/]+$/;
+
 // OpenAPI Generator links each page to its own README, which many projects leave out.
 const OPENAPI_README = /\]\(([\w./-]{0,100}README\.md)#documentation-for-(?:api-endpoints|models)\)/;
+
+// The settings of a site generator, such as MkDocs, Docusaurus, VitePress, Sphinx or Hugo.
+const SITE_SETTINGS = /^(?:(?:mkdocs|properdocs|antora|_config)\.ya?ml|(?:docusaurus|astro)\.config\.\w+|\.(?:vitepress|vuepress)|\.dumirc\.\w+|conf\.py|(?:book|hugo|zensical)\.toml|(?:docs|mint)\.json|sidebars?\.\w+|_sidebar\.md|SUMMARY\.md)$/;
+
+const MAX_PATH = 500;
+
+const LANGUAGES = ['js', 'ts', 'python', 'java', 'csharp', 'go', 'rust', 'ruby', 'php', 'kotlin', 'swift'];
 
 // Pages of the repository on GitHub, such as ../blob/main/README.md.
 const GITHUB_PAGE = /^(\.\.\/)+(blob|tree)\//;
@@ -32,19 +50,22 @@ const GITHUB_PAGE = /^(\.\.\/)+(blob|tree)\//;
  * Returns a list of { line, message }.
  */
 export function check(document, project, { ignore = [] } = {}) {
+  if (TEST_DATA.test(document)) return [];
   const folder = resolve(document, '..') ?? '';
   const problems = new Map();
 
   const ignored = new Set(ignore.map(toName));
 
   const text = project.read(document);
-  const isOld = OLD_VERSION.test(document);
+  const onlyLinks = [OLD_VERSION, OTHER_TIME].some((kind) => kind.test(document));
   const openApiReadme = text.match(OPENAPI_README)?.[1];
   for (const item of extract(text)) {
-    if (ignored.has(toName(item.name ?? item.path)) || (isOld && item.type !== 'link')) continue;
+    if (ignored.has(toName(item.name ?? item.path)) || (onlyLinks && (item.type === 'command' || item.type === 'code'))) continue;
+    if (item.type === 'heading' && ignored.has(toName(`${item.path}#${item.anchor}`))) continue;
     if (item.type === 'link' && item.path === openApiReadme) continue;
-    const message = item.type === 'command'
-      ? checkCommand(item, folder, project)
+    if (item.type === 'command' && !FOR_PROJECT.test(document) && addsScript(text, item.name)) continue;
+    const message = item.type === 'command' ? checkCommand(item, folder, project)
+      : item.type === 'heading' ? checkHeading(item, document, folder, project)
       : checkPath({ ...item, isPage: PAGE.test(text) }, document, folder, project);
     if (message) problems.set(`${item.line} ${message}`, { line: item.line, message });
   }
@@ -53,6 +74,13 @@ export function check(document, project, { ignore = [] } = {}) {
 
 /** `npm run build` and `build`, or `./docs/a.md` and `docs/a.md`, are the same item to ignore. */
 const toName = (text) => text.replace(/^(?:(?:npm|pnpm|yarn)\s+(?:run\s+)?|make\s+)/, '').replace(/^(\.\/)+/, '');
+
+// These documents show the scripts of the project itself.
+const FOR_PROJECT = /(^|\/)(?:agents|claude|gemini|contributing|development|building)\b[^/]*\.md$/i;
+
+/** Tells if a document asks the reader to add this script to package.json. */
+const addsScript = (text, name) => text.includes(`npm pkg set scripts.${name}=`)
+  || (text.includes('"scripts"') && text.includes(`"${name}": "`));
 
 function checkCommand(item, folder, project) {
   const { check: checkWith } = tools[item.tool];
@@ -65,11 +93,14 @@ function checkCommand(item, folder, project) {
 }
 
 function checkPath({ type, path, section, isPage }, document, folder, project) {
+  // Longer than a real path, and slow to look for.
+  if (path.length > MAX_PATH) return null;
   if (PLACEHOLDER.test(path) || GITHUB_PAGE.test(path) || CHANGESET.test(path)) return null;
-  if (type === 'link' && (SITE_SYNTAX.test(path) || isSiteLabel(path, document, folder, project)
-    || isNextPage(path, document, folder, project)
+  // A target without any letter, such as `_`, or a formula, such as `\phi`, is not a path.
+  if (type === 'link' && (!/[\p{L}\p{N}]/u.test(path) || /^\\[a-z]/i.test(path) || SITE_SYNTAX.test(path) || isForLanguage(path, folder, project) || isSiteLabel(path, document, folder, project)
+    || isNextPage(path, document, folder, project) || isPageElsewhere(path, document, project)
     || (isPage && isRoute(path, document, folder, project)))) return null;
-  if (type === 'code' && (path.startsWith('.git/') || isSymbol(path, folder, project))) return null;
+  if (type === 'code' && (/^\.git(?:hub\/aw)?\//.test(path) || EXAMPLE_FILE.test(path) || isSymbol(path, folder, project))) return null;
 
   const absolute = path.startsWith('/');
   // `/page` starts at the repository root on GitHub, but at the site root in published
@@ -77,6 +108,8 @@ function checkPath({ type, path, section, isPage }, document, folder, project) {
   if (absolute && folder && !isReadme(document)) return null;
 
   const candidates = [resolve(absolute ? '' : folder, path)];
+  // `/guide.html` in docs/README.md: the site may start at docs/.
+  for (let above = folder; type === 'link' && absolute && path.endsWith('.html') && above; above = resolve(above, '..')) candidates.push(resolve(above, path));
   if (type === 'code') {
     // The path may start from any folder above the document.
     for (let above = folder; above; above = resolve(above, '..')) candidates.push(resolve(above, `../${path}`));
@@ -89,7 +122,7 @@ function checkPath({ type, path, section, isPage }, document, folder, project) {
   for (const candidate of candidates) {
     // null: outside the project, like `../../issues`, which is a GitHub page.
     if (candidate === null || project.type(candidate)) return null;
-    if (type === 'link' && (isSitePage(candidate, project) || isStatic(candidate, project))) return null;
+    if (type === 'link' && (isSitePage(candidate, project) || isStatic(candidate, project) || isCollection(candidate, project))) return null;
     if (candidate.split('/').some((part) => GENERATED_FOLDERS.includes(part))) return null;
     if (isIgnored(candidate, project) || inSubmodule(candidate, project)) return null;
   }
@@ -101,6 +134,56 @@ function checkPath({ type, path, section, isPage }, document, folder, project) {
   // `src/run.js` is short for a file next to the document.
   else if (folder && found.startsWith(`${folder}/`) && !project.type(path.split('/')[0])) better = found.slice(folder.length + 1);
   return `file "${path}" not found (did you mean "${better}"?)`;
+}
+
+// Names that GitHub adds to its pages.
+const GITHUB_ANCHOR = /^(?:readme|readme-ov-file|start-of-content|fn(?:ref)?-.*)$/;
+
+function checkHeading({ path, anchor }, document, folder, project) {
+  if (PLACEHOLDER.test(path) || SITE_SYNTAX.test(path)) return null;
+  const absolute = path.startsWith('/');
+  if (absolute && folder && !isReadme(document)) return null;
+  const target = path ? resolve(absolute ? '' : folder, path) : document;
+  if (!target || !/\.(?:md|mdx|markdown)$/i.test(target) || project.type(target) !== 'file') return null;
+
+  const { ids, isPartial } = anchorsOf(target, project);
+  const wanted = anchor.toLowerCase().replace(/^user-content-/, '');
+  if (ids.has(wanted) || GITHUB_ANCHOR.test(wanted)) return null;
+  // Without any name, this is probably a part of another page.
+  if (!ids.size || (isPartial && !isOnGitHub(target))) return null;
+  if (isPublished(target, project) || (path && isPublished(document, project))) return null;
+  const close = [...ids].filter((id) => simplify(id) === simplify(wanted));
+  if (close.length && !isOnGitHub(target)) return null;
+  const hint = close.length === 1 ? ` (did you mean "${path}#${close[0]}"?)` : '';
+  return `heading "${path}#${anchor}" not found${hint}`;
+}
+
+/** Tells if people mostly read a document on GitHub: a README, or a file such as CONTRIBUTING.md. */
+const isOnGitHub = (document) => isReadme(document) || !document.includes('/') || document.startsWith('.github/');
+
+/**
+ * Tells if a document seems to be a page of a site. Site generators have their own way to
+ * name headings, and add some. A README is also read on GitHub, so the site has to be
+ * closer to it than the root of the project.
+ */
+function isPublished(document, project) {
+  if (PAGE.test(project.read(document))) return true;
+  for (let above = resolve(document, '..'); above !== null; above = above ? resolve(above, '..') : null) {
+    if (!above && isOnGitHub(document)) return false;
+    if (project.list(above).some((name) => SITE_SETTINGS.test(name))) return true;
+  }
+  return false;
+}
+
+const simplify = (id) => id.normalize('NFKD').replace(/[^\p{L}\p{N}]/gu, '');
+
+const anchors = new WeakMap(); // project => Map of document => anchors
+
+function anchorsOf(document, project) {
+  if (!anchors.has(project)) anchors.set(project, new Map());
+  const known = anchors.get(project);
+  if (!known.has(document)) known.set(document, findAnchors(project.read(document)));
+  return known.get(document);
 }
 
 const isReadme = (document) => /(^|\/)readme\.md$/i.test(document);
@@ -144,8 +227,26 @@ function isSymbol(path, folder, project) {
   return owner !== undefined && [folder, ''].some((f) => project.type(resolve(f, owner) ?? '') === 'folder');
 }
 
-/** Documentation sites write `guide` or `guide.html` for guide.md. */
+/** Links such as `../harmonic-series/` are often addresses, when a page has this name in another folder. */
+function isPageElsewhere(path, document, project) {
+  if (isReadme(document) || !/^(?:\.{0,2}\/)+(?:[\w-]+\/)*[a-z\d_-]+\/?$/.test(path)) return false;
+  return filesByName(project).has(`${path.match(/([^/]+)\/?$/)[1]}.md`);
+}
+
+/** In docs written for each programming language, a link to `setup.md` may lead to setup-js.md. */
+function isForLanguage(path, folder, project) {
+  const page = resolve(folder, path.replace(/\.mdx?$/, ''));
+  return Boolean(page) && LANGUAGES.some((language) => project.type(`${page}-${language}.md`) === 'file');
+}
+
+/** Jekyll publishes the pages of _guides/ in guides/. */
+function isCollection(path, project) {
+  return project.type(path.replace(/([^/]+)$/, '_$1')) === 'folder';
+}
+
+/** Documentation sites write `guide` or `guide.html` for guide.md, and `index.html` for README.md. */
 function isSitePage(path, project) {
+  if (/(^|\/)index\.html$/.test(path) && project.type(path.replace(/index\.html$/, 'README.md'))) return true;
   const page = path.replace(/\.html$/, '');
   return ['.md', '.mdx', '.ipynb'].some((ext) => project.type(page + ext));
 }

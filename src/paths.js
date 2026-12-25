@@ -21,6 +21,13 @@ export function resolve(base, next) {
   return parts.join('/');
 }
 
+/** Where a path may start from: a folder, the project root, or a folder in between. */
+function placesOf(path, folder) {
+  const places = [resolve(folder, path), resolve('', path)];
+  for (let above = folder && resolve(folder, '..'); above; above = resolve(above, '..')) places.push(resolve(above, path));
+  return places;
+}
+
 /**
  * Follows a list of `cd` commands from a folder. Returns null when they lead
  * to a folder whose files are not part of the repository. `home` is where an
@@ -28,10 +35,12 @@ export function resolve(base, next) {
  */
 export function followCds(folder, { cds, home = '' }, project) {
   let current = folder;
-  for (const { path, created } of cds) {
+  for (const { path, created, cloned } of cds) {
     const outside = /^(\.\.\/)+[\w.-]/.test(path) && resolve(current, path) === null;
     // After an unknown folder, `cd ../web` may still be about web/.
-    const known = [resolve(current, path), resolve('', path), outside ? resolve('', path.replace(/^(\.\.\/)+/, '')) : null]
+    // Just after `git clone`, `cd name` leads to the project itself.
+    const places = cloned ? [resolve(current, path), resolve('', path)] : placesOf(path, current);
+    const known = [...places, outside ? resolve('', path.replace(/^(\.\.\/)+/, '')) : null]
       .find((f) => f !== null && project.type(f) === 'folder');
     if (known === undefined) {
       const name = path.split('/').filter(Boolean).pop();
@@ -51,7 +60,7 @@ export function followCds(folder, { cds, home = '' }, project) {
 /** Folders named in the same section as a command: "run `make html` in `docs`". */
 export function mentionedFolders({ mentions = [] }, folder, project) {
   return [...mentions]
-    .flatMap((name) => [resolve(folder, name), resolve('', name)])
+    .flatMap((name) => placesOf(name, folder))
     .filter((f) => f && project.type(f) === 'folder');
 }
 

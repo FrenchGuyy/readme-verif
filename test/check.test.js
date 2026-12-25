@@ -525,3 +525,118 @@ test('lists the folders of a project, without Git\'s own', () => {
   assert.ok(folders.includes('src/tools') && folders.includes('.github/workflows'));
   assert.ok(!folders.some((f) => f === '' || /^(\.git|node_modules)(\/|$)/.test(f)));
 });
+
+test('a fence in a comment does not end a code block', () => {
+  assert.deepEqual(linesOf('```js\n/**\n * ```\n */\n```\n\nnpm run missing, says the error.'), []);
+});
+
+const linesIn = (document, text, files = {}) =>
+  check(document, project({ ...base, ...files, [document]: text })).map((p) => p.line);
+
+test('plans, decisions and dated notes only have their links checked', () => {
+  const text = '`src/no.js`\n[a](no.md)\n`npm run no`';
+  for (const document of ['docs/plans/a.md', 'docs/adr/0001-a.md', 'docs/2026-02-14-a.md', 'ROADMAP.md', 'docs/a-plan.md',
+    'docs/release-notes.md', 'docs/release-notes/v2.md', 'docs/work-archive.md', 'docs/backlog/a.md', 'docs/research/a.md']) {
+    assert.deepEqual(linesIn(document, text), [2], document);
+  }
+  for (const document of ['docs/planes.md', 'docs/planning.md', 'docs/releasing.md', 'RELEASES.md', 'docs/archives.md', 'docs/2026-a.md', 'docs/issue-20261399.md', 'docs/a.md']) {
+    assert.deepEqual(linesIn(document, text), [1, 2, 3], document);
+  }
+});
+
+test('skips files that a list or a table plans to change', () => {
+  assert.deepEqual(linesOf('- Delete `src/a.js`\n1. **Remove** `src/b.js`\n- Read `src/c.js`\n- Delete the cache with `src/d.js`'), [3, 4]);
+  assert.deepEqual(linesOf('| `src/a.js` | NEW |\n| `src/b.js` | News |'), [2]);
+  assert.deepEqual(linesOf('Add a new `src/a.js` here.\nUse it instead of `src/b.js`.\nThe `src/c.js` file.'), [3]);
+});
+
+test('skips the file that a code block shows', () => {
+  const shown = (before, language) => linesOf(`${before}\`src/a.js\`:\n\n\`\`\`${language}\nx\n\`\`\``);
+  assert.deepEqual(shown('', 'js'), []);
+  // But not the end of a sentence, or a file that a command uses.
+  assert.deepEqual(shown('Draw it with\n', 'js'), [2]);
+  assert.deepEqual(shown('', 'bash'), [1]);
+});
+
+test('skips example names in a text, but not in a link', () => {
+  assert.deepEqual(linesOf('`src/example.js` `src/my_plugin.py` `src/X.glsl` `docs/AGENT_TYPE.md`'), []);
+  assert.deepEqual(linesOf('[a](src/example.js)\n`src/examples.js`\n`src/XY.glsl`'), [1, 2, 3]);
+});
+
+test('skips links to fill in, marks and optional files', () => {
+  assert.deepEqual(linesOf('[Docs]([DOCS_URL])\n\n[#]: sh-start\n\nIf [notes.md](./notes.md) exists, read it.'), []);
+  assert.deepEqual(linesOf('[a]: docs/no.md\n\nIf [notes.md](./notes.md) is long, skip it.'), [1, 3]);
+});
+
+test('skips a command given as an example', () => {
+  assert.deepEqual(linesOf('Start your app (e.g. `npm run no`).\nThen `npm run no`.'), [2]);
+});
+
+test('finds the folder of a command in the words of a title', () => {
+  const files = { 'admin-web/package.json': '{"scripts":{"lint":""}}' };
+  assert.deepEqual(linesOf('### Admin (admin-web)\n\n`npm run lint`\n\n### Other\n\n`npm run lint`', {}, files), [7]);
+});
+
+test('starts `cd` from the folders above the document, except after a clone', () => {
+  const files = { 'apps/one/web/package.json': '{"scripts":{"web":""}}' };
+  assert.deepEqual(linesIn('apps/one/docs/a.md', block('cd web && npm run web'), files), []);
+  const clone = block('git clone https://github.com/a/web', 'cd web', 'npm run dev');
+  assert.deepEqual(linesIn('apps/one/docs/a.md', clone, files), []);
+});
+
+test('finds the pages of a site under other addresses', () => {
+  const files = { 'docs/_server/a.md': '', 'docs/v4/README.md': '', 'docs/v4/start.md': '', 'lessons/a/limits.md': '' };
+  assert.deepEqual(linesIn('docs/index.md', '[a](server/)\n[b](client/)', files), [2]);
+  assert.deepEqual(linesIn('docs/README.md', '[a](v4/index.html)\n[b](/v4/start.html)\n[c](/v4/no.html)\n[d](/v4/start.md)', files), [3, 4]);
+  assert.deepEqual(linesIn('lessons/b/sums.md', '[a](../limits/)\n[b](../a/no.md)\n[c](../LIMITS)', files), [2, 3]);
+});
+
+test('skips the files of an installed package', () => {
+  assert.deepEqual(linesOf('Read `docs/README.md` inside that installed package.\nRead `docs/README.md` first.'), [2]);
+});
+
+test('stays fast with a very long path', () => {
+  const p = openProject(fileURLToPath(new URL('..', import.meta.url)));
+  const start = performance.now();
+  assert.deepEqual(check('README.md', { ...p, read: () => `[a](${'a/'.repeat(1500)}b.js)` }), []);
+  assert.ok(performance.now() - start < 2000);
+});
+
+test('skips the Markdown files that tests use as data', () => {
+  const text = '[a](no.md)\n`src/no.js`';
+  for (const document of ['tests/format/a.md', 'pkg/test/b.md', 'src/__tests__/c.md']) assert.deepEqual(linesIn(document, text), [], document);
+  for (const document of ['tests/README.md', 'test/TESTING.md', 'tests/HOW_TO.md', 'docs/tests.md']) assert.deepEqual(linesIn(document, text), [1, 2], document);
+});
+
+test('skips a script that the document asks to add', () => {
+  const run = 'Then `npm run codegen`.';
+  assert.deepEqual(linesOf(`\`\`\`json\n"scripts": {\n  "codegen": "x"\n}\n\`\`\`\n\n${run}`), []);
+  assert.deepEqual(linesIn('CLAUDE.md', `\`\`\`json\n"scripts": {\n  "codegen": "x"\n}\n\`\`\`\n\n${run}`), [7]);
+  assert.deepEqual(linesOf(`\`\`\`sh\nnpm pkg set scripts.codegen="x"\n\`\`\`\n\n${run}`), []);
+  assert.deepEqual(linesOf(`\`\`\`json\n"scripts": {\n  "other": "x"\n}\n\`\`\`\n\n${run}`), [7]);
+});
+
+test('skips targets that cannot be paths', () => {
+  assert.deepEqual(linesOf('[_]: _\n\n[a](…)\n\n$[w^n](\\phi(w)^n)$\n\n[English](ENGLISH_VERSION_URL)'), []);
+  assert.deepEqual(linesOf('[a](a)\n\n[b](é.md)'), [1, 3]);
+});
+
+test('finds pages written for each programming language, but not translations', () => {
+  const files = { 'docs/setup-js.md': '', 'docs/setup-python.md': '', 'docs/intro.fr.md': '', 'docs/intro-guide.md': '' };
+  assert.deepEqual(linesIn('docs/a.md', '[a](setup.md)\n[b](./setup)\n[c](intro.md)', files), [3]);
+  assert.deepEqual(linesIn('README.fr.md', '[English](README.md)'), [1]);
+});
+
+test('skips links to pages that are still to write', () => {
+  assert.deepEqual(linesOf('- TODO: [a](no.md)\n- [ ] **TODO** [b](no.md)\n- [c](no.md), see the TODO'), [3]);
+});
+
+test('skips files of another version or branch, and files that are gone', () => {
+  assert.deepEqual(linesOf('From theirs, `src/a.js` @ 55be284.\n`src/b.js` on branch `next`.\nThis removes `src/c.js`.\n`src/d.js` is also gone.\nA project with no `src/e.js`.'), []);
+  assert.deepEqual(linesOf('`src/a.js` @ home.\nWork with `src/b.js`.'), [1, 2]);
+});
+
+test('skips the files of GitHub Agentic Workflows, which are elsewhere', () => {
+  const files = { '.github/workflows/a.yml': '' };
+  assert.deepEqual(linesOf('`.github/aw/debug.md`\n`.github/workflows/no.yml`', {}, files), [2]);
+});

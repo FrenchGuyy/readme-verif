@@ -93,10 +93,10 @@ If your project is not at the root of the repository, add `working-directory` wi
 
 ## What it checks
 
-- **JavaScript commands**: `npm run`, `pnpm run` and `yarn run`, in shell blocks and in backticks, compared with the nearest `package.json` and the one at the root.
+- **JavaScript commands**: `npm run`, `pnpm run` and `yarn run`, in shell blocks and in backticks, or in `<pre>` and `<code>`, compared with the nearest `package.json` and the one at the root.
 - **Short forms** with pnpm and yarn, only for common names (`start`, `dev`, `build`, `test`...) or names that contain a colon. Other names may refer to an installed program, so they are not reported.
 - **make targets**, in the same places, compared with the `Makefile`. When a target could come from generated rules or from a file that is not in the repository, nothing is reported.
-- **Files** that links and images point to, and paths in backticks that start with a folder of the project and end with an extension, even with a line number, such as `src/run.js:12`. Letter case matters, as it does on GitHub. When a missing file seems to have moved, the message suggests its new path, but only if there is one good match.
+- **Files** that links and images point to, and paths in backticks or in `<code>` that start with a folder of the project and end with an extension, even with a line number, such as `src/run.js:12`. Letter case matters, as it does on GitHub. When a missing file seems to have moved, the message suggests its new path, but only if there is one good match.
 - **Headings** that links point to, such as `#install` or `guide.md#install`, with the names that GitHub gives them. The pages of a documentation site are left out, because each site generator names headings in its own way.
 
 It does not check web addresses, npm's short forms (`npm test`, `npm start`), other tools such as bun, commands aimed at another folder with an option (`--prefix`, `--workspace`, `--filter`), generated folders, or files that Git ignores or keeps in a submodule.
@@ -125,7 +125,7 @@ npm run demo
 
 Its README contains two mistakes on purpose, so this command ends with an error.
 
-Markdown parsing is in `src/markdown.js`, the names of headings are in `src/headings.js`, and file checks are in `src/check.js`. Each tool has its own file in `src/tools`: to add another one, start with `src/tools/index.js`.
+Markdown parsing is in `src/markdown.js`, code written in HTML is in `src/html.js`, the names of headings are in `src/headings.js`, and file checks are in `src/check.js`. Each tool has its own file in `src/tools`: to add another one, start with `src/tools/index.js`.
 
 ## License
 

@@ -1,4 +1,5 @@
 // Reads Markdown text and extracts the commands and paths it mentions.
+import { closesPre, decodeHtml, languageOf, opensPre, readPre, withBackticks } from './html.js';
 import { tools } from './tools/index.js';
 
 const SHELL_LANGUAGES = new Set([
@@ -12,7 +13,7 @@ const SHELL_LANGUAGES = new Set([
  *   { type: 'link', path, line }                      the target of a link or image
  *   { type: 'heading', path, anchor, line }           the heading that a link points to, with
  *                                                     an empty path when it is in the document
- *   { type: 'code', path, line }                      a path written in backticks
+ *   { type: 'code', path, line }                      a path written in backticks or in <code>
  * `tool` is a key of `tools`, which may add its own properties. `cds` holds the
  * `cd` commands that come earlier in the same block, as { path, created, cloned }. When the
  * reader may have gone back to the first folder since, `newCds` holds the later ones.
@@ -23,6 +24,7 @@ const SHELL_LANGUAGES = new Set([
 export function extract(text) {
   const items = [];
   const lines = text.split(/\r?\n/);
+  const lastPreEnd = lines.findLastIndex(closesPre);
   const lastCommentEnd = lines.findLastIndex((l) => l.includes('-->'));
   let inComment = false;
   let mentions = new Set();
@@ -30,14 +32,21 @@ export function extract(text) {
   let previous = ''; // the line before, when it belongs to the same paragraph
   let intro = ''; // the last line of text, which often introduces a code block
   let block = null; // current code block: { fence, shell, pending, ...newBlock() }
+  let pre = null; // current <pre>: { shell, literal, quoted, pending, ...newBlock() }
   let canIndent = true; // four spaces would start a code block: not in a paragraph or a list
   let inList = false;
   // Files that the text says are missing, or made later. It may name them again elsewhere.
   const absent = new Set();
 
-  const flush = () => {
-    if (block?.pending) items.push(...findCommands(block.pending.text, block, block.pending.line, mentions, intro));
-    if (block) block.pending = null;
+  const flush = (code = block) => {
+    if (code?.pending) items.push(...findCommands(code.pending.text, code, code.pending.line, mentions, intro));
+    if (code) code.pending = null;
+  };
+  // Joins a command split over several lines, to report it on its first line.
+  const addCode = (code, text, line) => {
+    code.pending ??= { text: '', line };
+    code.pending.text += text.replace(/\\\s*$/, ' ');
+    if (!/\\\s*$/.test(text)) flush(code);
   };
 
   lines.forEach((raw, index) => {
@@ -48,8 +57,34 @@ export function extract(text) {
       flush();
       block = null;
       [content, inComment] = removeComments(raw, inComment, index < lastCommentEnd);
-    } else if (!block && canIndent && !inList && /^(?: {4}|\t)\s*\S/.test(content)) {
+    } else if (!block && !pre && canIndent && !inList && /^(?: {4}|\t)\s*\S/.test(content)) {
       block = { indented: true, shell: true, pending: null, ...newBlock() };
+    }
+    // An empty line ends the HTML around a <pre>, and Markdown starts again.
+    if (pre && !pre.literal && !content.replace(/^[\s>]+/, '')) {
+      flush(pre);
+      pre = null;
+    }
+    if (!block && (pre || opensPre(content))) {
+      const isInside = Boolean(pre);
+      let outside = '';
+      for (const part of readPre(content, isInside, index < lastPreEnd)) {
+        if (part.opening !== undefined) {
+          const literal = /^[\s>]*$/.test(part.before) && !/^\s*</.test(previous);
+          pre = { shell: SHELL_LANGUAGES.has(languageOf(part.opening)), literal, quoted: /^\s*>/.test(content), pending: null, ...newBlock() };
+        } else if (part.code !== undefined) {
+          section.text += `${part.code}\n`;
+          // The links of a <pre> still work.
+          outside += ` ${(part.code.match(/<[a-z][^<>]*\s(?:href|src|srcset)=[^<>]*>/gi) ?? []).join(' ')} `;
+          const code = pre.quoted ? part.code.replace(/^[\s>]*>\s?/, '') : part.code;
+          if (pre.shell) for (const command of code.split(/<br\s*\/?>/i)) addCode(pre, decodeHtml(command), line);
+        } else if (part.closed) {
+          flush(pre);
+          pre = null;
+        } else outside += part.text;
+      }
+      content = outside;
+      if (isInside && !content.trim()) return;
     }
     canIndent = !content.trim() || /^#{1,6}\s/.test(content);
     if (/^\s{0,3}(?:[-*+]|\d+[.)])\s/.test(content)) inList = true;
@@ -61,12 +96,9 @@ export function extract(text) {
         flush();
         block = null;
       } else if (block.shell) {
-        // Join a command split over several lines, and report it on its first line.
         const command = block.quoted ? content.replace(/^[\s>]*>\s?/, '') : content;
         if (block.indented) section.text += `${content}\n`;
-        block.pending ??= { text: '', line };
-        block.pending.text += command.replace(/\\\s*$/, ' ');
-        if (!/\\\s*$/.test(command)) flush();
+        addCode(block, command, line);
       }
       return;
     }
@@ -79,6 +111,8 @@ export function extract(text) {
       return;
     }
 
+    // From here, `<code>` is the same as backticks.
+    content = withBackticks(content, SHELL_LANGUAGES);
     const isHeading = /^#{1,6}\s/.test(content);
     if (isHeading) {
       mentions = new Set();
@@ -98,14 +132,14 @@ export function extract(text) {
       const nearby = `${start < 120 ? previous.slice(-120) : ''} ${content.slice(Math.max(0, start - 120), start)}`.slice(-120);
       // In "create `a`, `b` and `c`", the verb is about the whole list.
       const before = nearby.replace(LIST, '');
-      const after = content.slice(end, end + 120).replace(REST_OF_LIST, '');
+      const after = content.slice(end, end + 120).replace(REST_OF_LIST, '').replace(/<\/td>\s*<td\b[^<>]*>/i, '|');
       const isMissing = MISSING_BEFORE.test(before) || MISSING_AFTER.test(after)
-        || TO_DELETE.test(content.slice(0, start)) || (nearby.endsWith('~~') && after.startsWith('~~'));
+        || TO_DELETE.test(content.slice(0, start)) || (nearby.endsWith('~~') && after.startsWith('~~')) || /<(?:del|s|strike)>$/i.test(nearby);
       if (!isMissing && !NOT_TO_RUN.test(nearby) && !SUCH_AS.test(nearby)) items.push(...findCommands(code, newBlock(), line, mentions, `${nearby} ${after}`));
       const path = code.replace(LINE_NUMBERS, '');
       if (looksLikePath(path)) {
         if (isMissing || TO_CREATE.test(nearby) || (TO_CREATE.test(before) && !ADD.test(before)) || WRITTEN.test(before) || WRITTEN.test(nearby) || MADE_LATER.test(after) || PLANNED.test(after)
-          || isTitleOfCode(lines, index)) absent.add(path);
+          || isTitleOfCode(content, lines, index)) absent.add(path);
         else if (!isLinkText(content, start, end)
           && !OF_READER.test(before) && !EXAMPLE.test(nearby) && !ELSEWHERE.test(after)) {
           items.push({ type: 'code', path, line, section });
@@ -129,6 +163,7 @@ export function extract(text) {
     if (content.trim()) intro = content.slice(-300);
   });
   flush();
+  flush(pre);
   return items.filter((item) => item.type !== 'code' || !absent.has(item.path));
 }
 
@@ -166,14 +201,15 @@ function isLinkText(text, start, end) {
   // A limit keeps very long lines fast.
   const before = text.slice(Math.max(0, start - 200), start);
   const after = text.slice(end, end + 200);
+  if (before.search(/<a\s[^<>]*>(?:(?!<\/a>)[^])*$/i) !== -1) return true;
   return before.lastIndexOf('[') > before.lastIndexOf(']') && /^[^[\]]*\]\(/.test(after);
 }
 
 /** Tells if a line only holds a path, just above a code block: the content of a file to write. */
-function isTitleOfCode(lines, index) {
-  if (lines[index - 1]?.trim() || !/^[\s>#*\d.)-]*`[^`]+`[\s:*]*$/.test(lines[index])) return false;
+function isTitleOfCode(content, lines, index) {
+  if (lines[index - 1]?.trim() || !/^[\s>#*\d.)-]*`[^`]+`[\s:*]*$/.test(content)) return false;
   const next = lines[index + 1]?.trim() ? lines[index + 1] : lines[index + 2];
-  return /^[\s>]*(?:`{3,}|~{3,})(?!\s*(?:bash|sh|shell|zsh|console|powershell)\b)/.test(next ?? '');
+  return /^[\s>]*(?:<pre\b|`{3,}|~{3,})(?!\s*(?:bash|sh|shell|zsh|console|powershell)\b)/.test(next ?? '');
 }
 
 // `past` counts the `cd` commands that may no longer apply.

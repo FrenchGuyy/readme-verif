@@ -56,6 +56,16 @@ test('understands the text around <code>, as around backticks', () => {
   assert.deepEqual(linesOf('Do not run <code>npm run gone</code>.', '', '<code>src/old.js</code> was removed.', '', 'Create a file at <code>src/new.js</code>.'), []);
   assert.deepEqual(linesOf('<del><code>src/old.js</code></del>', '', '<td><code>src/older.js</code></td><td>deleted</td>'), []);
   assert.deepEqual(linesOf('<a href="https://x.y"><code>src/gone.js</code></a>'), []);
+  assert.deepEqual(linesOf('<a class="x" href="https://x.y">the file <code>src/gone.js</code></a>'), []);
+  assert.deepEqual(linesOf('Write `<a id>` as in `src/gone.js`.', '', 'Use `<a href="x">` as in `src/gone.js`.', '', '<a id="x"> `src/gone.js`'), [1, 3, 5]);
+});
+
+test('skips a file whose content is just below, in a part to unfold', () => {
+  const code = ['', '```yaml', 'a: 1', '```', '</details>'];
+  assert.deepEqual(linesOf('<details>', '<summary><code>src/new.yml</code></summary>', ...code), []);
+  assert.deepEqual(linesOf('<details><summary><b>`src/new.yml`</b></summary>', ...code), []);
+  assert.deepEqual(linesOf('<details>', '<summary>See <code>src/gone.yml</code></summary>', ...code), [2]);
+  assert.deepEqual(linesOf('<details>', '<summary><code>src/gone.yml</code></summary>', '', 'Some text.'), [2]);
 });
 
 test('leaves out HTML code that is only shown, or hidden in a comment', () => {
@@ -69,7 +79,13 @@ test('a <pre> that nothing closes does not hide the text below', () => {
 
 test('still checks links in HTML code', () => {
   assert.deepEqual(linesOf('<pre>', '<a href="gone.md">a</a> <img src="gone.png">', '</pre>', '<code><a href="gone.md">a</a></code>', '<code>[a](gone.md)</code>'), [2, 2, 4, 5]);
+  assert.deepEqual(linesOf('# A', '<pre>', 'the <a href="#gone"><b>fat</b></a> <a href="#gone">cat</a> and <a href="gone.md#a">dog</a>', '</pre>', '<a href="#gone">a</a>'), [3, 5]); // the first ones only add color
   assert.deepEqual(linesOf('<pre>', '[a](gone.md)', '</pre>'), []); // Markdown means nothing there
+});
+
+test('checks the demos that <code src> shows', () => {
+  assert.deepEqual(linesOf('<code src="./src/index.js">Demo</code>', '<code src="./src/gone.js" version="5">Demo</code>'), [2]);
+  assert.deepEqual(linesOf('<code src="./src/index">Demo</code>'), []); // the extension is optional
 });
 
 test('Markdown starts again after an empty line, in the <pre> of a table', () => {

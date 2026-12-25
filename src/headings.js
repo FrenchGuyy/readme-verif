@@ -112,16 +112,47 @@ function nameOf(text) {
 
 /** Leaves out the marks of Markdown and HTML, and keeps the text that readers see. */
 function plain(text) {
-  return text
+  return withoutEmphasis(text
     .replace(/<!--.*?-->/g, '')
     .replace(/!\[[^\]]*\](?:\([^)]*\)|\[[^\]]*\])/g, '')
     .replace(/<(https?:[^>\s]+)>/g, '$1')
     .replace(/<\/?[a-z][^>]*>/gi, '')
     .replace(/\[([^\]]*)\](?:\([^()]*(?:\([^()]*\)[^()]*)*\)|\[[^\]]*\])/g, '$1')
-    .replace(/&[a-z]+;|&#\w+;/gi, '')
-    .replace(/(?<![\p{L}\p{N}_\\])_+|(?<!\\)_+(?![\p{L}\p{N}_])/gu, '')
+    .replace(/&[a-z]+;|&#\w+;/gi, ''))
     .replace(/\\(?=[!-/:-@[-`{-~])/g, '');
 }
+
+/** Leaves out the `_` that surround a text, as in `_a_`, but not those of `a_b` or `A::__construct`. */
+function withoutEmphasis(text) {
+  if (!text.includes('_')) return text;
+  const runs = [];
+  for (const { 0: run, index } of text.matchAll(/(?<![\\_])_+/g)) {
+    const before = text[index - 1] ?? ' ';
+    const after = text[index + run.length] ?? ' ';
+    const isLeft = !/\s/.test(after) && (!isMark(after) || /\s/.test(before) || isMark(before));
+    const isRight = !/\s/.test(before) && (!isMark(before) || /\s/.test(after) || isMark(after));
+    const canOpen = isLeft && (!isRight || isMark(before));
+    const canClose = isRight && (!isLeft || isMark(after));
+    let left = run.length;
+    for (let i = runs.length - 1; canClose && left && i >= 0; i--) {
+      if (!runs[i].canOpen || !runs[i].left) continue;
+      const count = Math.min(left, runs[i].left);
+      left -= count;
+      runs[i].left -= count;
+      runs.splice(i + 1).forEach((r) => runs.push({ ...r, canOpen: false }));
+    }
+    runs.push({ index, length: run.length, left, canOpen });
+  }
+  let result = '';
+  let position = 0;
+  for (const { index, length, left } of runs) {
+    result += text.slice(position, index) + '_'.repeat(left);
+    position = index + length;
+  }
+  return result + text.slice(position);
+}
+
+const isMark = (character) => /[\p{P}\p{S}]/u.test(character);
 
 function toSlug(text) {
   return text.toLowerCase().replace(/[^\p{Alphabetic}\p{M}\p{Nd}\p{Pc}\p{Join_Control}\- ]/gu, '').replace(/ /g, '-');

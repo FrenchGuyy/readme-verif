@@ -49,8 +49,10 @@ export function check(item, folder, project) {
   const current = followCds(folder, { cds: moves, home }, project);
   if (current === null) return null;
 
-  // Docs in a subfolder often mention targets meant to be run from the root.
-  const folders = moves.length ? [current] : [...new Set([current, '', ...mentionedFolders(item, folder, project)])];
+  // Docs in a subfolder often mention targets meant to be run from a folder above.
+  const above = [];
+  for (let f = current; f; f = resolve(f, '..')) above.push(f);
+  const folders = moves.length ? [current] : [...new Set([...above, '', ...mentionedFolders(item, folder, project)])];
   const makefiles = folders.map((f) => readMakefile(f, project)).filter(Boolean);
   // Without a Makefile, it is probably generated, for example by CMake.
   if (!makefiles.length) return null;

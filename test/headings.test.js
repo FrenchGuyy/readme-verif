@@ -111,3 +111,12 @@ test('stays fast on strange headings', () => {
   for (const part of ['[', '![', '<a ', '<h2', '<!--', '_', '`']) findAnchors(`# ${part.repeat(50_000)}`);
   assert.ok(performance.now() - start < 3000);
 });
+
+test('keeps the underscores that do not surround a text, as GitHub does', () => {
+  assert.deepEqual(names('# ZipFile::__construct'), ['zipfile__construct']);
+  assert.deepEqual(names('# _list'), ['_list']);
+  assert.deepEqual(names('# __init__ and _a_b_'), ['init-and-a_b']);
+  assert.deepEqual(names('# __a_ b'), ['_a-b']);
+  assert.deepEqual(names('# _a __b__ c_'), ['a-b-c']);
+  assert.deepEqual(names('# $_GET and $_POST'), ['_get-and-_post']);
+});

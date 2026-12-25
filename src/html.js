@@ -60,6 +60,12 @@ export function* readPre(line, isInside, canContinue) {
   yield { text: line.slice(position) };
 }
 
+/** Only the tags of a <pre> that hold a link or an image. Links such as "#title" are often there for their color. */
+export function linksOf(code) {
+  const tags = code.match(/<[a-z][^<>]*\s(?:href|src|srcset)=[^<>]*>/gi) ?? [];
+  return ` ${tags.filter((tag) => !/\shref=["']#/i.test(tag)).join(' ')} `;
+}
+
 /** The language that some tags give to their code, or an empty text. */
 export function languageOf(tags) {
   const names = [...tags.matchAll(/\slang=["']?([\w-]+)|[\s"'](?:language|lang|highlight-source)-([\w-]+)/gi)];
@@ -79,7 +85,9 @@ export function withBackticks(line, languages) {
   return line.replace(CODE, (all, code, index) => {
     while (c < codes.length && codes[c].end <= index) c++;
     if (codes[c]?.start < index) return all;
-    if (!languages.has(languageOf(all.slice(0, all.indexOf('>') + 1)))) return all;
+    const tag = all.slice(0, all.indexOf('>') + 1);
+    // Some sites show a demo with <code src="demo/basic.tsx">, where the extension is optional.
+    if (/\ssrc=["'][^"']*\.\w+["']/i.test(tag) || !languages.has(languageOf(tag))) return all;
     return `\`${decodeHtml(code.replace(/<br\s*\/?>/gi, ' ; ')).replaceAll('`', '')}\``;
   });
 }

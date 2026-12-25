@@ -1,5 +1,5 @@
 // Reads Markdown text and extracts the commands and paths it mentions.
-import { closesPre, decodeHtml, languageOf, opensPre, readPre, withBackticks } from './html.js';
+import { closesPre, decodeHtml, languageOf, linksOf, opensPre, readPre, withBackticks } from './html.js';
 import { tools } from './tools/index.js';
 
 const SHELL_LANGUAGES = new Set([
@@ -75,7 +75,7 @@ export function extract(text) {
         } else if (part.code !== undefined) {
           section.text += `${part.code}\n`;
           // The links of a <pre> still work.
-          outside += ` ${(part.code.match(/<[a-z][^<>]*\s(?:href|src|srcset)=[^<>]*>/gi) ?? []).join(' ')} `;
+          outside += linksOf(part.code);
           const code = pre.quoted ? part.code.replace(/^[\s>]*>\s?/, '') : part.code;
           if (pre.shell) for (const command of code.split(/<br\s*\/?>/i)) addCode(pre, decodeHtml(command), line);
         } else if (part.closed) {
@@ -135,7 +135,7 @@ export function extract(text) {
       const after = content.slice(end, end + 120).replace(REST_OF_LIST, '').replace(/<\/td>\s*<td\b[^<>]*>/i, '|');
       const isMissing = MISSING_BEFORE.test(before) || MISSING_AFTER.test(after)
         || TO_DELETE.test(content.slice(0, start)) || (nearby.endsWith('~~') && after.startsWith('~~')) || /<(?:del|s|strike)>$/i.test(nearby);
-      if (!isMissing && !NOT_TO_RUN.test(nearby) && !SUCH_AS.test(nearby)) items.push(...findCommands(code, newBlock(), line, mentions, `${nearby} ${after}`));
+      if (!isMissing && !/^\s+there\b/.test(after) && !NOT_TO_RUN.test(nearby) && !SUCH_AS.test(nearby)) items.push(...findCommands(code, newBlock(), line, mentions, `${nearby} ${after}`));
       const path = code.replace(LINE_NUMBERS, '');
       if (looksLikePath(path)) {
         if (isMissing || TO_CREATE.test(nearby) || (TO_CREATE.test(before) && !ADD.test(before)) || WRITTEN.test(before) || WRITTEN.test(nearby) || MADE_LATER.test(after) || PLANNED.test(after)
@@ -201,13 +201,17 @@ function isLinkText(text, start, end) {
   // A limit keeps very long lines fast.
   const before = text.slice(Math.max(0, start - 200), start);
   const after = text.slice(end, end + 200);
-  if (before.search(/<a\s[^<>]*>(?:(?!<\/a>)[^])*$/i) !== -1) return true;
+  // Not after `<a id="x">` in backticks, or a tag that only gives a name to a place.
+  if (/<a\s(?:[^<>`]*\s)?href=[^<>`]*>(?:(?!<\/a>)[^`])*$/i.test(before)) return true;
   return before.lastIndexOf('[') > before.lastIndexOf(']') && /^[^[\]]*\]\(/.test(after);
 }
 
 /** Tells if a line only holds a path, just above a code block: the content of a file to write. */
 function isTitleOfCode(content, lines, index) {
-  if (lines[index - 1]?.trim() || !/^[\s>#*\d.)-]*`[^`]+`[\s:*]*$/.test(content)) return false;
+  // It may be the title of a part to unfold: <summary>`src/a.js`</summary>.
+  const isSummary = /<summary\b/i.test(content);
+  const title = isSummary ? content.replace(/<\/?(?:details|summary|b|strong|i|em|h[1-6])(?:\s[^<>]*)?>/gi, '') : content;
+  if ((!isSummary && lines[index - 1]?.trim()) || !/^[\s>#*\d.)-]*`[^`]+`[\s:*]*$/.test(title)) return false;
   const next = lines[index + 1]?.trim() ? lines[index + 1] : lines[index + 2];
   return /^[\s>]*(?:<pre\b|`{3,}|~{3,})(?!\s*(?:bash|sh|shell|zsh|console|powershell)\b)/.test(next ?? '');
 }
@@ -264,11 +268,11 @@ const WRITTEN = /\b(?:(?:writ(?:e|es|ten|ing)|generat(?:e|es|ed|ing)|emit(?:s|te
 const MADE_LATER = /^(?:\s+file)?,?\s+(?:(?:which|that)\s+)?(?:exists?\b|(?:is|are|gets?|will\s+be)\s+(?:auto(?:matically)?[\s-]*)?(?:generated|created|written|produced|(?:git-?)?ignored|optional)\b)/i;
 
 // Words after a file of another project: "`x` in your app", "`x` in the backend repository".
-const ELSEWHERE = /^(?:\s+file)?\s+(?:in|inside|from|of)\s+(?:your\b|(?:that|the)\s+installed\b|(?:the\s+)?(?!(?:the|this|our|same|main|root|current|whole|git|github)\s)[\w@/.-]+\s+(?:repo|repository|source\s+tree|codebase|fork)\b)|^\s+on\s+(?:the\s+)?branch\b/i;
+const ELSEWHERE = /^(?:\s+file)?\s+(?:in|inside|from|of)\s+(?:your\b|(?:that|the)\s+installed\b|(?:the\s+)?(?!(?:the|this|our|same|main|root|current|whole|git|github)\s)[\w@/.-]+\s+(?:repo|repository|source\s+tree|codebase|fork)\b)|^\s+on\s+(?:the\s+)?branch\b|^\s+there\b(?!\s+(?:are|is\s+(?:an?|no|one)|was|were)\b)/i;
 
 // Words before a file of the reader's project: "in your `x`", "your plugin's `x`", "e.g. `x`", or of
 // the original project: "upstream's `x`". Also the examples of a pattern: "`*.js` matches `x`".
-const OF_READER = /(?:\byour(?:\s+[\w-]+['’]s)?|\bupstream(?:['’]s)?|\bmatches|\bnot\s+match|\be\.g\.,?|\bfor example,?(?:\s+as)?)\s+$/i;
+const OF_READER = /(?:\byour(?:\s+own|\s+[\w-]+['’]s)?|\bupstream(?:['’]s)?|\bmatches|\bnot\s+match|\be\.g\.,?|\bfor example,?(?:\s+as)?)\s+$/i;
 
 // "Examples: `x` for icons, `y` for fonts".
 const EXAMPLE = /\bexamples?\**:\**\s+(?:`[^`]*`[^`]*)*$/i;
@@ -276,7 +280,7 @@ const EXAMPLE = /\bexamples?\**:\**\s+(?:`[^`]*`[^`]*)*$/i;
 // Words around something that the text itself says is missing: "replaces `x`", "there is
 // no `x`", "`x` was removed".
 const MISSING_BEFORE = /(?<![a-z])(?:(?:replace[sd]|replacing|instead\s+of|remov(?:es|ed|ing)|delet(?:es|ed|ing)|renamed|formerly|(?:there\s+(?:is|was)|with)\s+(?:\w+\s+)?\**no|(?:has|have)\s+no|no\s+longer\s+an?y?)\s+(?:the\s+)?|(?:does|do)(?:\s+not|n['’]t)[*_]*\s+(?:include|have|contain)\s+(?:(?:an?|any|the)\s+)?)$/i;
-const MISSING_AFTER = /^(?:\s+(?:file|script|command|folder))?,?\s+(?:(?:which|that)\s+)?(?:(?:is|are|was|were|has\s+been)\s+(?:(?:also|now|already)\s+)?(?:gone|removed|deleted|renamed|retired|no[t\s]+(?:longer\s+)?in)|no\s+longer\s+exists?|does\s*n[o'’]t\s+exist)\b|^\s+@\s+`?[\da-f]{7,40}\b|^\s+(?:deleted|removed)[,.;)]|^[^|]*\|\s*(?:deleted|removed)\b/i;
+const MISSING_AFTER = /^(?:\s+(?:file|script|command|folder))?,?\s+(?:(?:which|that)\s+)?\**(?:(?:is|are|was|were|has\s+been)\s+\**(?:(?:also|now|already)\s+)?(?:gone|removed|deleted|renamed|retired|no[t\s]+(?:longer\s+)?in)|no\s+longer\s+exists?|does\s*n[o'’]t\s+exist)\b|^\s+@\s+`?[\da-f]{7,40}\b|^\s+(?:deleted|removed)[,.;)]|^[^|]*\|\s*(?:deleted|removed)\b/i;
 
 // "- Delete `x`", in a list of steps.
 const TO_DELETE = /^\s*(?:[-*+]|\d+[.)])\s+(?:\[.\]\s+)?\**(?:delete|remove)\**:?\**\s+(?:the\s+)?$/i;
@@ -356,7 +360,7 @@ function findCommands(text, block, line, mentions, sentence) {
 /** Targets of links and images, in Markdown and in HTML. */
 function* findTargets(text) {
   // Only a title may follow the target: `[a](some words)` is not a link.
-  const link = /\]\(\s*(?:<([^>]*)>|((?:[^\s()]|\([^\s()]*\))+)(?=\s*\)|\s+["'(]|\s*$))/g;
+  const link = /\]\(\s*(?:<([^>]*)>|(?!<)((?:[^\s()]|\([^\s()]*\))+))(?=\s*\)|\s+["']|\s+\([^()]{0,300}\)\s*\)|\s*$)/g;
   for (const m of text.matchAll(link)) yield m[1] ?? m[2];
   const reference = text.match(/^\s{0,3}\[(?!\^)[^\]]+\]:\s*<?([^\s>]+)>?(?=\s+["'(]|\s*$)/);
   // Some tools use `[text]: sh-start` as a mark.

@@ -640,3 +640,43 @@ test('skips the files of GitHub Agentic Workflows, which are elsewhere', () => {
   const files = { '.github/workflows/a.yml': '' };
   assert.deepEqual(linesOf('`.github/aw/debug.md`\n`.github/workflows/no.yml`', {}, files), [2]);
 });
+
+test('looks for make targets in the folders above the document', () => {
+  const files = { Makefile: 'all:\n', 'python/Makefile': 'sample:\n' };
+  assert.deepEqual(linesIn('python/samples/a/README.md', block('make sample', 'make all', 'make gone'), files), [4]);
+  assert.deepEqual(linesOf(block('make sample'), {}, files), [2]);
+});
+
+test('skips what is somewhere else, as in "`x` there"', () => {
+  assert.deepEqual(linesOf('The app is in `tmp/app`, try `npm run gone` there.\n\nIn the site, `src/gone.js` there is the list.'), []);
+  assert.deepEqual(linesOf('In `src/gone.js` there are two lists, and in `src/none.js` there is a name.'), [1, 1]);
+});
+
+test('skips files that are gone in bold, and those of the reader', () => {
+  assert.deepEqual(linesOf('It names `src/a.js`, which **does not exist**.\n\n`src/b.js` is **removed**.\n\nYour own `src/c.js` stays.'), []);
+  assert.deepEqual(linesOf('`src/a.js` is **required**.'), [1]);
+});
+
+test('skips the files that coding assistants read in any project', () => {
+  const text = 'Copilot reads `.github/copilot-instructions.md` and `.github/instructions/a.instructions.md`.\n\nSee `.github/gone.md`.';
+  const files = { '.github/a.md': '' };
+  assert.deepEqual(linesOf(text, {}, files), [3]);
+  assert.deepEqual(linesIn('CLAUDE.md', text, files), [1, 1, 3]); // it is about this project
+});
+
+test('skips the commands in the notes of a skill made for other projects', () => {
+  const text = '`npm run build`\n\n[a](gone.md)';
+  assert.deepEqual(linesIn('skills/deploy/references/a.md', text), [3]);
+  assert.deepEqual(linesIn('skills/deploy/references/a.md', '`npm run cache:audit`'), [1]); // probably a script of this project
+  for (const document of ['.claude/skills/deploy/references/a.md', 'skills/deploy/SKILL.md', 'docs/references/a.md']) assert.deepEqual(linesIn(document, text), [1, 3], document);
+});
+
+test('skips a link to fill in, such as release_url', () => {
+  assert.deepEqual(linesOf('[a](my_release_url) [b](release_curl)'), [1]);
+});
+
+test('skips what GitHub does not show as a link, and links that a script completes', () => {
+  assert.deepEqual(linesOf('[a](<ROOT>/a.md) [b](Docker.volume () to create one)'), []);
+  assert.deepEqual(linesOf('[a]({root}a.md) ![b]({root}b.png)'), []);
+  assert.deepEqual(linesOf('[a](<gone a.md>)\n[b](<gone.md> "title")\n[c](gone.md (title))\n[d](gone.md "a (b) c")'), [1, 2, 3, 4]);
+});

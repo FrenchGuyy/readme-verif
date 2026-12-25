@@ -8,7 +8,7 @@ import { tools } from './tools/index.js';
 
 // Names to replace, such as vX.Y.Z.md, RFC-NNNN.md, YYYY-MM-DD.md, 1.MINOR.md, PLUGIN_NAME.js,
 // your-app/, my-app/, foo.js, a/.../b or src/...js.
-const PLACEHOLDER = /(^|[^A-Za-z])v?(X\.Y|(?<=v)N|N{3,}|X{3,}|YYYY|MAJOR|MINOR)(?![A-Za-z])|[A-Z]_(?:NAME|TYPE|URL)(?![A-Za-z])|^\[[A-Z][A-Z_]*\]$|(^|\/)(your[-_]|\.\.\.|(my[-_](app|project|plugin|package|component|feature|skill)|[Ff]oo|[Bb]ar|[Bb]az)(?![\w-]))/;
+const PLACEHOLDER = /(^|[^A-Za-z])v?(X\.Y|(?<=v)N|N{3,}|X{3,}|YYYY|MAJOR|MINOR)(?![A-Za-z])|[A-Z]_(?:NAME|TYPE|URL)(?![A-Za-z])|^[a-z_]+_url$|^\[[A-Z][A-Z_]*\]$|(^|\/)(your[-_]|\.\.\.|(my[-_](app|project|plugin|package|component|feature|skill)|[Ff]oo|[Bb]ar|[Bb]az)(?![\w-]))/;
 
 // In a text, also example.md, my_plugin.py or X.glsl. A link usually leads to a real file.
 const EXAMPLE_FILE = /(^|\/)(?:(?:example|you|X)\.|my[-_][\w-]+\.(?!md$))\w+$/;
@@ -16,8 +16,8 @@ const EXAMPLE_FILE = /(^|\/)(?:(?:example|you|X)\.|my[-_][\w-]+\.(?!md$))\w+$/;
 // Changesets describe the next release, which deletes them.
 const CHANGESET = /(^|\/)\.changeset\/(?!readme)[\w-]+\.md$/i;
 
-// Links that a site generator replaces: `{{ url }}`, `{% url %}` or Docusaurus's `@site/`.
-const SITE_SYNTAX = /\{[{%]|^@site\//;
+// Links that a site generator or a script completes: `{{ url }}`, `{% url %}`, `{root}a.md` or Docusaurus's `@site/`.
+const SITE_SYNTAX = /\{[{%]|\{\w+\}|^@site\//;
 
 // The settings at the top of a page of a site.
 const PAGE = /^\uFEFF?---\r?\n(?:.*\r?\n){0,20}?(?:id|title|sidebar\w*):/;
@@ -37,6 +37,13 @@ const OPENAPI_README = /\]\(([\w./-]{0,100}README\.md)#documentation-for-(?:api-
 
 // The settings of a site generator, such as MkDocs, Docusaurus, VitePress, Sphinx or Hugo.
 const SITE_SETTINGS = /^(?:(?:mkdocs|properdocs|antora|_config)\.ya?ml|(?:docusaurus|astro)\.config\.\w+|\.(?:vitepress|vuepress)|\.dumirc\.\w+|conf\.py|(?:book|hugo|zensical)\.toml|(?:docs|mint)\.json|sidebars?\.\w+|_sidebar\.md|SUMMARY\.md)$/;
+
+// Files that coding assistants read in any project, so a document about an assistant names them.
+const FOR_ASSISTANTS = /^(?:\.\/)?\.github\/(?:copilot-instructions\.md$|mcp\.json$|instructions\/|prompts\/)/;
+
+// A skill made to be installed elsewhere explains the usual commands of another project.
+const SKILL_NOTES = /^(?:[^./][^/]*\/)*skills\/(?:.*\/)?references\//;
+const USUAL_SCRIPT = /^(?:build|deploy|dev|export|lint|preview|serve|start|test)$/;
 
 const MAX_PATH = 500;
 
@@ -63,7 +70,8 @@ export function check(document, project, { ignore = [] } = {}) {
     if (ignored.has(toName(item.name ?? item.path)) || (onlyLinks && (item.type === 'command' || item.type === 'code'))) continue;
     if (item.type === 'heading' && ignored.has(toName(`${item.path}#${item.anchor}`))) continue;
     if (item.type === 'link' && item.path === openApiReadme) continue;
-    if (item.type === 'command' && !FOR_PROJECT.test(document) && addsScript(text, item.name)) continue;
+    if (item.type === 'command' && !FOR_PROJECT.test(document) && ((SKILL_NOTES.test(document) && USUAL_SCRIPT.test(item.name)) || addsScript(text, item.name))) continue;
+    if (item.type === 'code' && FOR_ASSISTANTS.test(item.path) && !FOR_PROJECT.test(document)) continue;
     const message = item.type === 'command' ? checkCommand(item, folder, project)
       : item.type === 'heading' ? checkHeading(item, document, folder, project)
       : checkPath({ ...item, isPage: PAGE.test(text) }, document, folder, project);

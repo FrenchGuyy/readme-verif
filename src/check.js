@@ -7,7 +7,7 @@ import { tools } from './tools/index.js';
 
 // Names to replace, such as vX.Y.Z.md, RFC-NNNN.md, YYYY-MM-DD.md, 1.MINOR.md, PLUGIN_NAME.js,
 // your-app/, my-app/, foo.js, a/.../b or src/...js.
-const PLACEHOLDER = /(^|[^A-Za-z])v?(X\.Y|(?<=v)N|N{3,}|X{3,}|YYYY|MAJOR|MINOR)(?![A-Za-z])|[A-Z]_NAME(?![A-Za-z])|(^|\/)(your[-_]|\.\.\.|(my[-_](app|project|plugin|package|component|feature|skill)|foo|bar|baz)(?![\w-]))/;
+const PLACEHOLDER = /(^|[^A-Za-z])v?(X\.Y|(?<=v)N|N{3,}|X{3,}|YYYY|MAJOR|MINOR)(?![A-Za-z])|[A-Z]_NAME(?![A-Za-z])|(^|\/)(your[-_]|\.\.\.|(my[-_](app|project|plugin|package|component|feature|skill)|[Ff]oo|bar|baz)(?![\w-]))/;
 
 // Changesets describe the next release, which deletes them.
 const CHANGESET = /(^|\/)\.changeset\/(?!readme)[\w-]+\.md$/i;
@@ -17,6 +17,12 @@ const SITE_SYNTAX = /\{[{%]|^@site\//;
 
 // The settings at the top of a page of a site.
 const PAGE = /^\uFEFF?---\r?\n(?:.*\r?\n){0,20}?(?:id|title|sidebar\w*):/;
+
+// Docusaurus keeps the docs of older versions, which mention what these versions had.
+const OLD_VERSION = /(^|\/)\w*versioned_docs\/version-/;
+
+// OpenAPI Generator links each page to its own README, which many projects leave out.
+const OPENAPI_README = /\]\(([\w./-]{0,100}README\.md)#documentation-for-(?:api-endpoints|models)\)/;
 
 // Pages of the repository on GitHub, such as ../blob/main/README.md.
 const GITHUB_PAGE = /^(\.\.\/)+(blob|tree)\//;
@@ -32,8 +38,11 @@ export function check(document, project, { ignore = [] } = {}) {
   const ignored = new Set(ignore.map(toName));
 
   const text = project.read(document);
+  const isOld = OLD_VERSION.test(document);
+  const openApiReadme = text.match(OPENAPI_README)?.[1];
   for (const item of extract(text)) {
-    if (ignored.has(toName(item.name ?? item.path))) continue;
+    if (ignored.has(toName(item.name ?? item.path)) || (isOld && item.type !== 'link')) continue;
+    if (item.type === 'link' && item.path === openApiReadme) continue;
     const message = item.type === 'command'
       ? checkCommand(item, folder, project)
       : checkPath({ ...item, isPage: PAGE.test(text) }, document, folder, project);
@@ -58,6 +67,7 @@ function checkCommand(item, folder, project) {
 function checkPath({ type, path, section, isPage }, document, folder, project) {
   if (PLACEHOLDER.test(path) || GITHUB_PAGE.test(path) || CHANGESET.test(path)) return null;
   if (type === 'link' && (SITE_SYNTAX.test(path) || isSiteLabel(path, document, folder, project)
+    || isNextPage(path, document, folder, project)
     || (isPage && isRoute(path, document, folder, project)))) return null;
   if (type === 'code' && (path.startsWith('.git/') || isSymbol(path, folder, project))) return null;
 
@@ -79,7 +89,7 @@ function checkPath({ type, path, section, isPage }, document, folder, project) {
   for (const candidate of candidates) {
     // null: outside the project, like `../../issues`, which is a GitHub page.
     if (candidate === null || project.type(candidate)) return null;
-    if (type === 'link' && isSitePage(candidate, project)) return null;
+    if (type === 'link' && (isSitePage(candidate, project) || isStatic(candidate, project))) return null;
     if (candidate.split('/').some((part) => GENERATED_FOLDERS.includes(part))) return null;
     if (isIgnored(candidate, project) || inSubmodule(candidate, project)) return null;
   }
@@ -118,6 +128,16 @@ function isRoute(path, document, folder, project) {
   return parent !== null && !project.type(parent);
 }
 
+/**
+ * Many sites publish docs/setup.md as docs/setup/, where `../install/` leads to
+ * docs/install.md.
+ */
+function isNextPage(path, document, folder, project) {
+  if (!folder || isReadme(document) || !path.startsWith('../') || /\.[^/]*$/.test(path.replace(/^(\.{1,2}\/)+/, ''))) return false;
+  const page = resolve(document.replace(/\.\w+$/, ''), path);
+  return Boolean(page) && (project.type(page) === 'folder' || isSitePage(page, project));
+}
+
 /** `internal/alerts.Notify` is a name exported by the folder `internal/alerts`, as in Go. */
 function isSymbol(path, folder, project) {
   const owner = path.match(/^(.*\/[^/.]+)\.[A-Z]/)?.[1];
@@ -127,5 +147,11 @@ function isSymbol(path, folder, project) {
 /** Documentation sites write `guide` or `guide.html` for guide.md. */
 function isSitePage(path, project) {
   const page = path.replace(/\.html$/, '');
-  return ['.md', '.mdx'].some((ext) => project.type(page + ext));
+  return ['.md', '.mdx', '.ipynb'].some((ext) => project.type(page + ext));
+}
+
+/** Hugo publishes static/posts/a.png next to content/posts/. */
+function isStatic(path, project) {
+  const moved = path.replace(/(^|\/)content\//, '$1static/');
+  return moved !== path && project.type(moved) !== null;
 }

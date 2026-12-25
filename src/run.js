@@ -3,10 +3,14 @@ import { existsSync, statSync } from 'node:fs';
 import { dirname, join, relative, resolve as absolute } from 'node:path';
 import { check } from './check.js';
 import { isIgnored } from './git.js';
+import { findFiles, isPattern } from './glob.js';
 import { resolve } from './paths.js';
 import { openProject } from './project.js';
 
-/** Returns a list of { file, line, message }. Checks the README when `files` is empty. */
+/**
+ * Returns a list of { file, line, message }. Checks the README when `files` is empty.
+ * `files` may hold patterns, such as docs/**\/*.md.
+ */
 export function run(root, files, ignore) {
   if (!statSync(root, { throwIfNoEntry: false })?.isDirectory()) throw new Error(`folder not found: ${root}`);
   // In a subfolder, the docs may still mention scripts and files of the whole repository.
@@ -19,8 +23,14 @@ export function run(root, files, ignore) {
     folder = '';
   }
 
+  const expand = (file) => {
+    if (!isPattern(file) || project.type(resolve(folder, file)) === 'file') return [file];
+    const found = findFiles(file, folder, project);
+    if (!found.length) throw new Error(`no Markdown file matches: ${file}`);
+    return found;
+  };
   // A file listed twice must not be reported twice.
-  const documents = files.length ? [...new Set(files.map(toPath))] : [findReadme(folder, project)];
+  const documents = files.length ? [...new Set(files.map(toPath).flatMap(expand))] : [findReadme(folder, project)];
 
   return documents.flatMap((file) => {
     const document = resolve(folder, file);

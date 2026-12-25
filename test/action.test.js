@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -98,4 +98,63 @@ test('action: lists every problem on the page of the run', (t) => {
   writeFileSync(summary, '');
   action({ GITHUB_STEP_SUMMARY: summary }, workspace);
   assert.equal(readFileSync(summary, 'utf8'), '');
+});
+
+// Names of the files checked, when each one holds a mistake.
+const checked = (files, workspace, inputs = {}) => action({ files, ...inputs }, workspace).lines
+  .filter((line) => line.startsWith('::error')).map((line) => line.match(/file=([^,]*),|$/)[1] ?? line);
+
+test('patterns: find the Markdown files of a folder', (t) => {
+  const bad = '[a](no.md)';
+  const workspace = repository(t, {
+    'README.md': bad, 'docs/a.md': bad, 'docs/b.mdx': bad, 'docs/c.txt': bad, 'docs/x/d.md': bad, 'docs/x/y/e.md': bad, 'docs/[id]/f.md': bad,
+  });
+  assert.deepEqual(checked('docs/**/*.md', workspace), ['docs/[id]/f.md', 'docs/a.md', 'docs/x/d.md', 'docs/x/y/e.md']);
+  assert.deepEqual(checked('docs/*.md', workspace), ['docs/a.md']);
+  assert.deepEqual(checked('docs/*/*.md', workspace), ['docs/[id]/f.md', 'docs/x/d.md']);
+  assert.deepEqual(checked('docs/**', workspace), ['docs/[id]/f.md', 'docs/a.md', 'docs/b.mdx', 'docs/x/d.md', 'docs/x/y/e.md']);
+  assert.deepEqual(checked('docs/[id]/*.md', workspace), ['docs/[id]/f.md']);
+  assert.deepEqual(checked('**/?.md', workspace).length, 4);
+  // With other files, in a folder, and written the Windows way.
+  assert.deepEqual(checked('README.md\n./docs/*.md\ndocs/a.md', workspace), ['README.md', 'docs/a.md']);
+  assert.deepEqual(checked('x/**/*.md', workspace, { 'working-directory': 'docs' }), ['docs/x/d.md', 'docs/x/y/e.md']);
+  assert.deepEqual(checked('docs\\x\\*.md', workspace), ['docs/x/d.md']);
+});
+
+test('patterns: leave out what is not part of the project', (t) => {
+  const bad = '[a](no.md)';
+  const workspace = repository(t, {
+    '.gitignore': 'out/\nsecret.md\n', '.gitmodules': '[submodule "lib"]\n  path = lib\n', 'a.md': bad, 'secret.md': bad, 'out/a.md': bad, 'lib/a.md': bad,
+    'node_modules/x/a.md': bad, 'web/node_modules/x/a.md': bad, '.github/a.md': bad, '.git/a.md': bad, 'docs/build/a.md': '[a](../../no.md)', 'web/.tool/a.md': bad,
+  });
+  assert.deepEqual(checked('**/*.md', workspace), ['a.md', 'docs/build/a.md']);
+  assert.deepEqual(checked('.github/*.md', workspace), ['.github/a.md']);
+  assert.deepEqual(checked('**/.tool/*.md', workspace), ['web/.tool/a.md']);
+});
+
+test('patterns: leave out changelogs, unless they are named', (t) => {
+  const bad = '[a](no.md)';
+  const workspace = repository(t, { 'CHANGELOG.md': bad, 'docs/release-notes-js.md': bad, 'docs/HISTORY.md': bad, 'docs/changelog.md': bad, 'docs/history-types.md': bad });
+  assert.deepEqual(checked('**/*.md', workspace), ['docs/changelog.md', 'docs/history-types.md']);
+  assert.deepEqual(checked('CHANGELOG*.md\ndocs/HISTORY.md', workspace), ['CHANGELOG.md', 'docs/HISTORY.md']);
+});
+
+test('patterns: do not follow links, which could loop', { skip: process.platform === 'win32' }, (t) => {
+  const workspace = repository(t, { 'docs/a.md': '[a](no.md)' });
+  symlinkSync('..', join(workspace, 'docs/loop'));
+  symlinkSync('a.md', join(workspace, 'docs/b.md'));
+  assert.deepEqual(checked('**/*.md', workspace), ['docs/a.md']);
+});
+
+test('patterns: fail clearly when they find nothing, or leave the project', (t) => {
+  const workspace = repository(t, { 'docs/a.txt': '' });
+  const first = (files) => action({ files }, workspace).lines[0];
+  assert.equal(first('docs/**/*.md'), '::error::no Markdown file matches: docs/**/*.md');
+  assert.equal(first('missing/*.md'), '::error::no Markdown file matches: missing/*.md');
+  assert.match(first('../*.md'), /the path must be inside the project$/);
+});
+
+test('patterns: a file with such a name is still a file', { skip: process.platform === 'win32' }, (t) => {
+  const workspace = repository(t, { 'what?.md': '[a](no.md)', 'whats.md': '[a](no.md)' });
+  assert.deepEqual(checked('what?.md', workspace), ['what?.md']);
 });

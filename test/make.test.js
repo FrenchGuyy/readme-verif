@@ -115,3 +115,13 @@ test('make: skips a sentence after an arrow, and names to replace', () => {
 test('make: accepts a target from a folder named in the same section', () => {
   assert.deepEqual(linesOf(`Move to the \`docs\` folder:\n\n${block('make html', 'make missing')}`), [5]);
 });
+
+test('make: skips a sentence in a comment', () => {
+  assert.deepEqual(linesOf(['```bash', '# make ebs as a default storage class', '# make missing', '```'].join('\n')), [3]);
+});
+
+test('make: skips a target that many folders have', () => {
+  const folders = (count) => Object.fromEntries(Array.from({ length: count }, (_, i) => [`packages/p${i}/Makefile`, 'missing:\n']));
+  assert.deepEqual(withMakefile('all:\n', folders(4)), []);
+  assert.deepEqual(withMakefile('all:\n', folders(3)), [1]);
+});

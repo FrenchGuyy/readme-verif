@@ -40,6 +40,8 @@ function parseScript(program, words) {
     if (words.slice(0, end).some((o) => /^(-w|-ws|-C|--(workspaces?|prefix|if-present)(=.*)?)$/.test(o))) return null;
   }
   const name = (words[i] ?? '').replace(/^["'`]+|["'`.,:!?)\]]+$/g, '');
+  // yarn starts what it prints with its version: `yarn run v1.22.19`.
+  if (/^v\d+\.\d+\.\d+$/.test(name)) return null;
   // Any other character means a placeholder, such as <script>.
   return /^[\w:.@\/-]+$/.test(name) ? { program, short, name } : null;
 }

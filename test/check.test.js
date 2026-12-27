@@ -573,6 +573,17 @@ test('plans, decisions and dated notes only have their links checked', () => {
   }
 });
 
+test('the reports and the notes of coding assistants only have their links checked', () => {
+  const text = '- Passed: `npm --prefix client run lint`\n[a](no.md)\n`npm run no`';
+  for (const document of ['reports/a.md', 'docs/reports/ui/a.md', 'docs/v2/reports/a.md', '.planning/phases/a.md', '.superpowers/sdd/a.md']) {
+    assert.deepEqual(linesIn(document, text), [2], document);
+  }
+  // How to make the reports, or a part of the program with this name.
+  for (const document of ['reports/README.md', 'docs/reports/README.md', 'src/reports/guide.md', 'docs/reporting.md']) {
+    assert.deepEqual(linesIn(document, text), [1, 2, 3], document);
+  }
+});
+
 test('skips files that a list or a table plans to change', () => {
   assert.deepEqual(linesOf('- Delete `src/a.js`\n1. **Remove** `src/b.js`\n- Read `src/c.js`\n- Delete the cache with `src/d.js`'), [3, 4]);
   assert.deepEqual(linesOf('| `src/a.js` | NEW |\n| `src/b.js` | News |'), [2]);

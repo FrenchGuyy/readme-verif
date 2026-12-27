@@ -26,7 +26,11 @@ const PAGE = /^\uFEFF?---\r?\n(?:.*\r?\n){0,20}?(?:id|title|sidebar\w*):/;
 const OLD_VERSION = /(^|\/)\w*versioned_docs\/version-/;
 
 // Plans, decisions, release notes and dated notes describe the project at another time.
-const OTHER_TIME = /(^|\/)(?:plans?|brainstorms?|proposals?|rfcs?|adrs?|decisions|archived?|backlog|completed|openspec|tickets|research|investigations?)\/|[-_](?:plan|archive)\.md$|(?:release[-_]?notes|changelog)(?:\/|[^/]*\.md$)|(^|\/)(?:roadmap|plan)s?(?![a-z])[^/]*\.md$|(^|[^\d])20\d\d(?<mark>[-_.]?)[01]\d\k<mark>[0-3]\d(?!\d)/i;
+const OTHER_TIME = /(^|\/)(?:plans?|brainstorms?|proposals?|rfcs?|adrs?|decisions|archived?|backlog|completed|openspec|tickets|research|investigations?|\.planning|\.superpowers)\/|[-_](?:plan|archive)\.md$|(?:release[-_]?notes|changelog)(?:\/|[^/]*\.md$)|(^|\/)(?:roadmap|plan)s?(?![a-z])[^/]*\.md$|(^|[^\d])20\d\d(?<mark>[-_.]?)[01]\d\k<mark>[0-3]\d(?!\d)/i;
+
+// So do the reports at the root or in the docs, but not the feature of a program named "reports",
+// nor a README, which says how to make them.
+const REPORT = /^(?:docs?\/(?:.*\/)?)?reports\/(?!(?:.*\/)?readme\.md$)/i;
 
 // The Markdown files of a test folder are often data, except those written for people,
 // such as README.md or TESTING.md.
@@ -74,7 +78,7 @@ export function check(document, project, { ignore = [] } = {}) {
   const ignored = new Set(ignore.map(toName));
 
   const text = project.read(document);
-  const onlyLinks = [OLD_VERSION, OTHER_TIME].some((kind) => kind.test(document));
+  const onlyLinks = [OLD_VERSION, OTHER_TIME, REPORT].some((kind) => kind.test(document));
   const openApiReadme = text.match(OPENAPI_README)?.[1];
   for (const item of extract(text)) {
     if (ignored.has(toName(item.name ?? item.path)) || (onlyLinks && (item.type === 'command' || item.type === 'code'))) continue;

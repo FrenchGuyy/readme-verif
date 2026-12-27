@@ -103,7 +103,7 @@ It does not check web addresses, npm's short forms (`npm test`, `npm start`), ot
 
 It also leaves out files that the text itself says are missing ("`old.js` was removed") or made by a program ("it writes `data.json`"), and commands that it says not to run. It only recognizes these sentences in English.
 
-In plans, decisions, release notes and dated notes, such as `docs/plans/`, `ROADMAP.md` or `2026-02-14-notes.md`, it only checks links. These documents describe the project at another time.
+In plans, decisions, reports, release notes and dated notes, such as `docs/plans/`, `docs/reports/`, `ROADMAP.md` or `2026-02-14-notes.md`, it only checks links. These documents describe the project at another time.
 
 It checks nothing in the Markdown files of a `test` or `tests` folder, which are often data for the tests, except those written for people, such as `README.md`.
 

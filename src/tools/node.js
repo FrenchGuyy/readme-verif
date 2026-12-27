@@ -106,6 +106,8 @@ export function check(item, folder, project) {
   if (accepts(scripts, name, current, project)) return null;
 
   const root = project.type('package.json') ? readManifest('package.json', project) : {};
+  // A project without any script, such as a set of agents, explains the commands of other projects.
+  if (item.isGuide && COMMON_SCRIPTS.has(name) && !manifest.scripts && !root.scripts) return null;
   // Docs in a subfolder often mention scripts meant to be run from the root.
   if (!cds.length && Object.hasOwn(root.scripts ?? {}, name)) return null;
 

@@ -616,10 +616,11 @@ const linesIn = (document, text, files = {}) =>
 test('plans, decisions and dated notes only have their links checked', () => {
   const text = '`src/no.js`\n[a](no.md)\n`npm run no`';
   for (const document of ['docs/plans/a.md', 'docs/adr/0001-a.md', 'docs/2026-02-14-a.md', 'ROADMAP.md', 'docs/a-plan.md',
-    'docs/release-notes.md', 'docs/release-notes/v2.md', 'docs/work-archive.md', 'docs/backlog/a.md', 'docs/research/a.md']) {
+    'docs/release-notes.md', 'docs/release-notes/v2.md', 'docs/work-archive.md', 'docs/backlog/a.md', 'docs/research/a.md',
+    'specs/002-audio/tasks.md', 'docs/releases/v1.2.0.md', 'HANDOFF.md', 'docs/hand-offs/a.md', 'docs/backlog.md', 'tasks/done/a.md', 'tasks/finished_archived/a.md']) {
     assert.deepEqual(linesIn(document, text), [2], document);
   }
-  for (const document of ['docs/planes.md', 'docs/planning.md', 'docs/releasing.md', 'RELEASES.md', 'docs/archives.md', 'docs/2026-a.md', 'docs/issue-20261399.md', 'docs/a.md']) {
+  for (const document of ['docs/planes.md', 'docs/planning.md', 'docs/releasing.md', 'RELEASES.md', 'docs/archives.md', 'docs/2026-a.md', 'specs/audio.md', 'docs/releases/v143-readiness.md', 'docs/releases/how-to.md', 'docs/issue-20261399.md', 'docs/a.md']) {
     assert.deepEqual(linesIn(document, text), [1, 2, 3], document);
   }
 });
@@ -849,4 +850,47 @@ test('skips the settings of coding assistants, except in the documents of the pr
   assert.deepEqual(messagesIn('README.md', '`.gemini/settings.json` `.cursor/mcp.json`', files), []);
   assert.equal(messagesIn('AGENTS.md', '`.gemini/settings.json`', files).length, 1);
   assert.equal(messagesIn('README.md', '`.gemini/rules.md`', files).length, 1);
+});
+
+test('skips a file of one commit, or of a branch that is not merged', () => {
+  const name = '405daacba9720731608dba46dd2c7592e62b40d5';
+  assert.deepEqual(linesOf(`At commit \`1394938\`, \`src/a.js\`\nFrom \`src/b.js\`, snapshot \`${name}\`.`), []);
+  assert.deepEqual(linesOf('The plan (`docs/a.md`, pull request 7, not on main yet).\nSee `docs/a.md` in pull request 7.'), []);
+  assert.deepEqual(linesOf('Commit `src/a.js`.\nThe main file is `src/b.js`, not `src/index.js`.'), [1, 2]);
+});
+
+test('skips a file or a command of another project named in the text', () => {
+  assert.deepEqual(linesOf('Use `src/a.js` in `owner/other`.\nRun `npm run no` in `../other`.'), []);
+  assert.deepEqual(linesOf('Use `src/a.js` in `client/lib`.\nRun `npm run no` to put files in `dist/assets`.'), [1, 2]);
+});
+
+test('skips example names in the middle of a path, unless they are real', () => {
+  assert.deepEqual(linesOf('`src/x.md` `src/myprovider_stt.py` `src/MyAppKit/a.swift` `docs/LANG/a.md`'), []);
+  assert.deepEqual(linesOf('`src/MyApp/b.swift`\n`docs/LANG/b.md`\n`src/myself.js`', {}, { 'src/MyApp/a.swift': '', 'docs/LANG/a.md': '' }), [1, 2, 3]);
+});
+
+test('skips formulas and compiled files', () => {
+  assert.deepEqual(linesOf('$[f](x_{S-s}) = 0$ and `src/lib.so`'), []);
+  assert.deepEqual(linesOf('[lib](src/lib.so)'), [1]);
+});
+
+test('skips llms.txt in the pages of a site, but not in a README', () => {
+  assert.deepEqual(linesIn('site/page.md', '[a](llms.txt) [b](../llms-full.txt)'), []);
+  assert.deepEqual(linesOf('[a](llms.txt)'), [1]);
+});
+
+test('a guide in a project without any script explains the commands of others', () => {
+  const none = { 'package.json': '{"name":"x"}' };
+  assert.deepEqual(linesIn('agents/coder.md', 'Run `pnpm build`.\nRun `npm run no`.', none), [2]);
+  assert.deepEqual(linesIn('README.md', 'Run `pnpm build`.', none), [1]);
+  assert.deepEqual(linesIn('agents/coder.md', 'Run `pnpm build`.'), [1]);
+});
+
+test('checks links to a generated folder that is in the repository', () => {
+  const files = { '.git/HEAD': '', 'build/README.md': '' };
+  assert.deepEqual(linesOf('[a](build/no.md)\n[b](dist/no.js)\n`build/no.js`', {}, files), [1]);
+  assert.deepEqual(linesOf('[a](build/no.md)', {}, { ...files, '.gitignore': 'build' }), []);
+  assert.deepEqual(linesOf('[a](build/no.md)', {}, { 'build/README.md': '' }), []);
+  // A copy of the README made with the program.
+  assert.deepEqual(linesIn('dist/README.md', '[a](docs/no.md)', files), []);
 });

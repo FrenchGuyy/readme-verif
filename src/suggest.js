@@ -80,7 +80,8 @@ function commonEnd(a, b) {
 
 const indexes = new WeakMap(); // project => Map of lowercase name => paths
 
-function filesByName(project) {
+/** Paths of the files and folders of a project, by lowercase name. */
+export function filesByName(project) {
   if (!indexes.has(project)) {
     const index = new Map();
     for (const folder of ['', ...project.folders()]) {

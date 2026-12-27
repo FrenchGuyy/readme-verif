@@ -19,21 +19,21 @@ It only reads files: it never runs the commands in your README.
 You need [Node.js](https://nodejs.org) 18 or later and Git. In a terminal, go to the root of your project (the folder that contains its README), then run:
 
 ```bash
-npx --allow-git=all github:FrenchGuyy/readme-verif#v0.2.8
+npx readme-verif
 ```
 
-The first time, npx asks if it can download the tool: answer `y`. The `--allow-git=all` option lets npm 12 and later run a tool from GitHub. It only applies to this command and does not change your npm settings.
+The first time, npx asks if it can download the tool: answer `y`.
 
 This checks the README. To check other files, list them, replacing `docs/guide.md` with your own. List only files that exist: if one is missing, the tool stops with a `file not found` error.
 
 ```bash
-npx --allow-git=all github:FrenchGuyy/readme-verif#v0.2.8 README.md docs/guide.md
+npx readme-verif README.md docs/guide.md
 ```
 
 To check a whole folder, use a pattern. `*` stands for any name, and `**` for any number of folders. Keep the quotes, or your terminal may replace the pattern itself and miss some files:
 
 ```bash
-npx --allow-git=all github:FrenchGuyy/readme-verif#v0.2.8 README.md "docs/**/*.md"
+npx readme-verif README.md "docs/**/*.md"
 ```
 
 A pattern only finds Markdown files. It leaves out `node_modules`, files that Git ignores, symbolic links, submodules and hidden folders, unless you name the hidden folder: `.github/*.md`. It also leaves out changelogs, because they often mention files that are gone.
@@ -41,13 +41,13 @@ A pattern only finds Markdown files. It leaves out `node_modules`, files that Gi
 It also works on instruction files for AI agents, such as `CLAUDE.md` or `AGENTS.md`. When they are out of date, they mislead the agent:
 
 ```bash
-npx --allow-git=all github:FrenchGuyy/readme-verif#v0.2.8 README.md CLAUDE.md
+npx readme-verif README.md CLAUDE.md
 ```
 
 To stop reporting an item, add `--ignore` followed by its name, without `npm run` or `make`. Repeat the option for each item:
 
 ```bash
-npx --allow-git=all github:FrenchGuyy/readme-verif#v0.2.8 --ignore start --ignore docs/guide.md
+npx readme-verif --ignore start --ignore docs/guide.md
 ```
 
 The exit code is 0 if all is well, 1 if problems were found, and 2 if the tool could not run, for example because of a missing file.
@@ -69,7 +69,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-      - uses: FrenchGuyy/readme-verif@v0.2.8
+      - uses: FrenchGuyy/readme-verif@v0.2.9
 ```
 
 Mistakes are shown on the lines of the README that need fixing. GitHub only shows the first ones this way, so the page of the run lists them all.
@@ -77,7 +77,7 @@ Mistakes are shown on the lines of the README that need fixing. GitHub only show
 To choose the files or ignore some items, replace the last line with this block. Every option is optional, with one item per line:
 
 ```yaml
-      - uses: FrenchGuyy/readme-verif@v0.2.8
+      - uses: FrenchGuyy/readme-verif@v0.2.9
         with:
           files: |
             README.md
@@ -93,14 +93,19 @@ If your project is not at the root of the repository, add `working-directory` wi
 
 ## What it checks
 
-- **JavaScript commands**: `npm run`, `pnpm run` and `yarn run`, in shell blocks and in backticks, compared with the nearest `package.json` and the one at the root.
+- **JavaScript commands**: `npm run`, `pnpm run` and `yarn run`, in shell blocks and in backticks, or in `<pre>` and `<code>`, compared with the nearest `package.json` and the one at the root.
 - **Short forms** with pnpm and yarn, only for common names (`start`, `dev`, `build`, `test`...) or names that contain a colon. Other names may refer to an installed program, so they are not reported.
 - **make targets**, in the same places, compared with the `Makefile`. When a target could come from generated rules or from a file that is not in the repository, nothing is reported.
-- **Files** that links and images point to, and paths in backticks that start with a folder of the project and end with an extension, even with a line number, such as `src/run.js:12`. Letter case matters, as it does on GitHub. When a missing file seems to have moved, the message suggests its new path, but only if there is one good match.
+- **Files** that links and images point to, and paths in backticks or in `<code>` that start with a folder of the project and end with an extension, even with a line number, such as `src/run.js:12`. Letter case matters, as it does on GitHub. When a missing file seems to have moved, the message suggests its new path, but only if there is one good match. Links to a folder next to the repository, such as `../other-project/README.md`, are reported too, because they do not work on GitHub.
+- **Headings** that links point to, such as `#install` or `guide.md#install`, with the names that GitHub gives them. The pages of a documentation site are left out, because each site generator names headings in its own way.
 
-It does not check web addresses, anchors (`#section`), npm's short forms (`npm test`, `npm start`), other tools such as bun, commands aimed at another folder with an option (`--prefix`, `--workspace`, `--filter`), generated folders, or files that Git ignores or keeps in a submodule.
+It does not check web addresses, npm's short forms (`npm test`, `npm start`), other tools such as bun, commands aimed at another folder with an option (`--prefix`, `--workspace`, `--filter`), generated folders, or files that Git ignores or keeps in a submodule. There is one exception: a link to an ignored Markdown file is reported in a README, because this link does not work on GitHub.
 
 It also leaves out files that the text itself says are missing ("`old.js` was removed") or made by a program ("it writes `data.json`"), and commands that it says not to run. It only recognizes these sentences in English.
+
+In plans, decisions, release notes and dated notes, such as `docs/plans/`, `ROADMAP.md` or `2026-02-14-notes.md`, it only checks links. These documents describe the project at another time.
+
+It checks nothing in the Markdown files of a `test` or `tests` folder, which are often data for the tests, except those written for people, such as `README.md`.
 
 It is mainly meant for READMEs and instruction files for AI agents. In a tutorial, it may wrongly report commands or files that belong to the reader's project: use `--ignore` for those.
 
@@ -120,7 +125,7 @@ npm run demo
 
 Its README contains two mistakes on purpose, so this command ends with an error.
 
-Markdown parsing is in `src/markdown.js`, and file checks are in `src/check.js`. Each tool has its own file in `src/tools`: to add another one, start with `src/tools/index.js`.
+Markdown parsing is in `src/markdown.js`, code written in HTML is in `src/html.js`, the names of headings are in `src/headings.js`, and file checks are in `src/check.js`. Each tool has its own file in `src/tools`: to add another one, start with `src/tools/index.js`.
 
 ## License
 

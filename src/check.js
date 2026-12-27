@@ -2,7 +2,7 @@
 import { inSubmodule, isIgnored } from './git.js';
 import { findAnchors } from './headings.js';
 import { extract } from './markdown.js';
-import { GENERATED_FOLDERS, resolve, startsElsewhere } from './paths.js';
+import { GENERATED_FOLDERS, isTemplate, resolve, startsElsewhere } from './paths.js';
 import { filesByName, pathFrom, suggest } from './suggest.js';
 import { tools } from './tools/index.js';
 
@@ -45,12 +45,19 @@ const FOR_ASSISTANTS = /^(?:\.\/)?\.github\/(?:copilot-instructions\.md$|mcp\.js
 const SKILL_NOTES = /^(?:[^./][^/]*\/)*skills\/(?:.*\/)?references\//;
 const USUAL_SCRIPT = /^(?:build|deploy|dev|export|lint|preview|serve|start|test)$/;
 
+// What a program writes when it runs, such as `data/app.db`, just after the name of the setting
+// that chooses the place: "| `DB_PATH` | `data/app.db` |".
+const MADE_BY_PROGRAM = /\.(?:db|sqlite3?|log|pid|sock)$/i;
+
 const MAX_PATH = 500;
 
 const LANGUAGES = ['js', 'ts', 'python', 'java', 'csharp', 'go', 'rust', 'ruby', 'php', 'kotlin', 'swift'];
 
 // Pages of the repository on GitHub, such as ../blob/main/README.md.
 const GITHUB_PAGE = /^(\.\.\/)+(blob|tree)\//;
+
+// From the first folder, `../main/README.md` leads to another branch on GitHub.
+const BRANCH = /^(?:main|master|trunk|dev(?:elop(?:ment)?)?|next|stable|latest|canary|beta|gh-pages|release(?!s$).*|v?\d.*)$/i;
 
 /**
  * Checks one document. `project` gives access to the files (see project.js).
@@ -100,7 +107,7 @@ function checkCommand(item, folder, project) {
   return places.every((place) => checkWith({ ...item, ...place }, folder, project)) ? message : null;
 }
 
-function checkPath({ type, path, section, isPage }, document, folder, project) {
+function checkPath({ type, path, section, isPage, setting, isPrivate }, document, folder, project) {
   // Longer than a real path, and slow to look for.
   if (path.length > MAX_PATH) return null;
   if (PLACEHOLDER.test(path) || GITHUB_PAGE.test(path) || CHANGESET.test(path)) return null;
@@ -108,6 +115,7 @@ function checkPath({ type, path, section, isPage }, document, folder, project) {
   if (type === 'link' && (!/[\p{L}\p{N}]/u.test(path) || /^\\[a-z]/i.test(path) || SITE_SYNTAX.test(path) || isForLanguage(path, folder, project) || isSiteLabel(path, document, folder, project)
     || isNextPage(path, document, folder, project) || isPageElsewhere(path, document, project)
     || (isPage && isRoute(path, document, folder, project)))) return null;
+  if (type === 'code' && setting && MADE_BY_PROGRAM.test(path)) return null;
   if (type === 'code' && (/^\.git(?:hub\/aw)?\//.test(path) || EXAMPLE_FILE.test(path) || isSymbol(path, folder, project))) return null;
 
   const absolute = path.startsWith('/');
@@ -127,12 +135,18 @@ function checkPath({ type, path, section, isPage }, document, folder, project) {
     if (![folder, ''].some((f) => project.type(resolve(f, first)))) return null;
   }
 
+  const outside = type === 'link' && leavesRepository(path, document, folder, project);
+  if (outside) {
+    const hint = project.type(outside) ? ` (did you mean "${pathFrom(folder, outside)}"?)` : '';
+    return `file "${path}" is outside the repository, so this link does not work on GitHub${hint}`;
+  }
   for (const candidate of candidates) {
     // null: outside the project, like `../../issues`, which is a GitHub page.
     if (candidate === null || project.type(candidate)) return null;
     if (type === 'link' && (isSitePage(candidate, project) || isStatic(candidate, project) || isCollection(candidate, project))) return null;
     if (candidate.split('/').some((part) => GENERATED_FOLDERS.includes(part))) return null;
-    if (isIgnored(candidate, project) || inSubmodule(candidate, project)) return null;
+    if (inSubmodule(candidate, project)) return null;
+    if (isIgnored(candidate, project)) return type === 'link' && !isPrivate && isPrivatePage(candidate, document, project) ? `file "${path}" not found (Git ignores it)` : null;
   }
   if (type === 'code' && startsElsewhere(path, folder, section, project)) return null;
   const found = suggest(path, candidates, folder, project);
@@ -144,10 +158,35 @@ function checkPath({ type, path, section, isPage }, document, folder, project) {
   return `file "${path}" not found (did you mean "${better}"?)`;
 }
 
+/**
+ * Finds the links that go to the folder next to the repository, which only exists on the
+ * computer of its author. On GitHub, `../../issues` and `../../../other-project` work.
+ * Returns the path without the `..` that goes too far, or null.
+ */
+function leavesRepository(path, document, folder, project) {
+  if (!project.type('.git') || !isOnGitHub(document) || isTemplate(folder) || isPublished(document, project)) return null;
+  if (resolve(folder, path) !== null) return null;
+  // One folder above the first one, and no more.
+  const outside = resolve(resolve('x', folder), path);
+  return outside && !BRANCH.test(outside.split('/')[0]) ? outside : null;
+}
+
+/**
+ * Tells if Git ignores a page that people would read on GitHub, such as CLAUDE.md or
+ * .claude/plan.md. A whole folder is different: its pages are often generated.
+ */
+function isPrivatePage(path, document, project) {
+  if (!isOnGitHub(document) || !/\.md$/i.test(path)) return false;
+  const folder = resolve(path, '..');
+  return !isIgnored(folder, project) || /(^|\/)\.[a-z]/i.test(folder);
+}
+
 // Names that GitHub adds to its pages.
 const GITHUB_ANCHOR = /^(?:readme|readme-ov-file|start-of-content|fn(?:ref)?-.*)$/;
 
-function checkHeading({ path, anchor }, document, folder, project) {
+function checkHeading({ path, anchor, isBroken }, document, folder, project) {
+  // `[site](#https://x.y)`
+  if (isBroken && /^https?:/.test(anchor)) return `heading "#${anchor}" not found (did you mean "${anchor}"?)`;
   if (PLACEHOLDER.test(path) || SITE_SYNTAX.test(path)) return null;
   const absolute = path.startsWith('/');
   if (absolute && folder && !isReadme(document)) return null;
@@ -161,6 +200,8 @@ function checkHeading({ path, anchor }, document, folder, project) {
   if (!ids.size || (isPartial && !isOnGitHub(target))) return null;
   if (isPublished(target, project) || (path && isPublished(document, project))) return null;
   const close = [...ids].filter((id) => simplify(id) === simplify(wanted));
+  // `[a](#some words)` is not a link for GitHub, so it may be a text about something else.
+  if (isBroken && close.length !== 1) return null;
   if (close.length && !isOnGitHub(target)) return null;
   const hint = close.length === 1 ? ` (did you mean "${path}#${close[0]}"?)` : '';
   return `heading "${path}#${anchor}" not found${hint}`;

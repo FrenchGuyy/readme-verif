@@ -10,16 +10,18 @@ const SHELL_LANGUAGES = new Set([
 /**
  * Returns the list of items to check:
  *   { type: 'command', tool, name, cds, line, ... }   a command such as `npm run name`
- *   { type: 'link', path, line }                      the target of a link or image
+ *   { type: 'link', path, line, isPrivate }           the target of a link or image. The text may
+ *                                                     say that only the author has this file
  *   { type: 'heading', path, anchor, line }           the heading that a link points to, with
- *                                                     an empty path when it is in the document
+ *                                                     an empty path when it is in the document.
+ *                                                     `isBroken` when the link is badly written
  *   { type: 'code', path, line }                      a path written in backticks or in <code>
  * `tool` is a key of `tools`, which may add its own properties. `cds` holds the
  * `cd` commands that come earlier in the same block, as { path, created, cloned }. When the
  * reader may have gone back to the first folder since, `newCds` holds the later ones.
  * `mentions` is the set of names written as code in the same section of the document,
  * and `section.text` is the text of that section. `sentence` is the text around a command,
- * or just before its block.
+ * or just before its block. `setting` tells if a path comes after the name of a setting.
  */
 export function extract(text) {
   const items = [];
@@ -39,7 +41,7 @@ export function extract(text) {
   const absent = new Set();
 
   const flush = (code = block) => {
-    if (code?.pending) items.push(...findCommands(code.pending.text, code, code.pending.line, mentions, intro));
+    if (code?.pending) items.push(...findCommands(code.pending.text, code, code.pending.line, mentions, intro, section));
     if (code) code.pending = null;
   };
   // Joins a command split over several lines, to report it on its first line.
@@ -135,14 +137,14 @@ export function extract(text) {
       const after = content.slice(end, end + 120).replace(REST_OF_LIST, '').replace(/<\/td>\s*<td\b[^<>]*>/i, '|');
       const isMissing = MISSING_BEFORE.test(before) || MISSING_AFTER.test(after)
         || TO_DELETE.test(content.slice(0, start)) || (nearby.endsWith('~~') && after.startsWith('~~')) || /<(?:del|s|strike)>$/i.test(nearby);
-      if (!isMissing && !/^\s+there\b/.test(after) && !NOT_TO_RUN.test(nearby) && !SUCH_AS.test(nearby)) items.push(...findCommands(code, newBlock(), line, mentions, `${nearby} ${after}`));
+      if (!isMissing && !/^\s+there\b/.test(after) && !NOT_TO_RUN.test(nearby) && !SUCH_AS.test(nearby)) items.push(...findCommands(code, newBlock(), line, mentions, `${nearby} ${after}`, section));
       const path = code.replace(LINE_NUMBERS, '');
       if (looksLikePath(path)) {
         if (isMissing || TO_CREATE.test(nearby) || (TO_CREATE.test(before) && !ADD.test(before)) || WRITTEN.test(before) || WRITTEN.test(nearby) || MADE_LATER.test(after) || PLANNED.test(after)
           || isTitleOfCode(content, lines, index)) absent.add(path);
         else if (!isLinkText(content, start, end)
           && !OF_READER.test(before) && !EXAMPLE.test(nearby) && !ELSEWHERE.test(after)) {
-          items.push({ type: 'code', path, line, section });
+          items.push({ type: 'code', path, line, section, setting: SETTING.test(before) });
         }
       }
       rest += `${content.slice(position, start)} `;
@@ -153,12 +155,13 @@ export function extract(text) {
     const decorations = new Set([...rest.matchAll(DECORATION)].map((m) => m[1] ?? m[2] ?? m[3]));
     for (const target of findTargets(rest)) {
       const path = target === optional || TODO.test(rest) ? null : toLocalPath(target);
-      if (path) items.push({ type: 'link', path, line });
+      if (path) items.push({ type: 'link', path, line, isPrivate: PRIVATE.test(rest) });
       const anchor = toAnchor(target);
       if (anchor && (path || target.startsWith('#')) && !decorations.has(target)) items.push({ type: 'heading', path: path ?? '', anchor, line });
       // "### [The website](./website)" names the folder of the commands below.
       if (path && isHeading && mentions.size < 50) mentions.add(path);
     }
+    for (const [, anchor] of rest.matchAll(BROKEN_ANCHOR)) items.push({ type: 'heading', path: '', anchor, isBroken: true, line });
     previous = content.trim() && !/^#{1,6}\s/.test(content) ? content : '';
     if (content.trim()) intro = content.slice(-300);
   });
@@ -304,6 +307,15 @@ const NOT_TO_RUN = /\b(?:must\s+not|do\s+not|don['’]t|never)\s+(?:run|use)\b[^
 // lists of contributors.
 const DECORATION = /\)\]\((#[^\s)]+)|\]\((#[^\s)]+)\s+["']|\shref=["'](#[^"']+)["'](?:[^<>]*\stitle=|[^<>]*>\s*(?:<img|$))/gi;
 
+// Links to a heading with spaces, or with `#` before a full address. GitHub does not make a link of them.
+const BROKEN_ANCHOR = /(?<!\))\]\(#(https?:\/\/[^\s()"']{1,300}|[^\s()"'<>{}=/][^()"'<>{}=/]{0,200}\s[^\s()"'<>{}=/][^()"'<>{}=/]{0,200})\)/g;
+
+// "[plan](.internal/plan.md) (local only)".
+const PRIVATE = /\blocal(?:ly)?[\s-]+only\b|\bnot\s+(?:committed|tracked|public)\b|\bgit-?ignored\b|\bprivate\b/i;
+
+// The name of a setting, just before its value.
+const SETTING = /`[A-Z][A-Z\d]*(?:_[A-Z\d]+)+`\s*(?:\||=|:|\(default:?)\s*$/;
+
 // Lines of a file: `src/a.js:42`, `src/a.js:4-9` or `src/a.js#L42`. The limits keep long lines fast.
 const LINE_NUMBERS = /(?::\d{1,7}(?:[-:,]\d{1,7}){0,9}|#L\d{1,7}(?:-L?\d{1,7})?)$/;
 
@@ -314,7 +326,7 @@ const ELSEWHERE_COMMAND = /^\s*(?:[$>%#]\s+)?(?:sudo\s+)?(?:docker|docker-compos
 const GENERATOR = /(?:^|\s)(?:npx|bunx|degit|(?:npm|yarn|pnpm|bun)\s+(?:create|init|dlx)|(?:ng|nest|vue|cargo|rails)\s+(?:new|create))\s/;
 
 /** Finds the commands in some text, and records each `cd` and `mkdir` in `block`. */
-function findCommands(text, block, line, mentions, sentence) {
+function findCommands(text, block, line, mentions, sentence, section) {
   const found = [];
   let moved = false; // the line ends with `cd` or `mkdir`
   const before = block.cds.length;
@@ -345,7 +357,7 @@ function findCommands(text, block, line, mentions, sentence) {
     for (const [tool, { parse }] of Object.entries(tools)) {
       for (const command of parse(part)) {
         const newCds = block.past ? block.cds.slice(block.past) : undefined;
-        found.push({ type: 'command', tool, ...command, cds: [...block.cds], newCds, mentions, sentence, line });
+        found.push({ type: 'command', tool, ...command, cds: [...block.cds], newCds, mentions, sentence, section, line });
       }
     }
   }

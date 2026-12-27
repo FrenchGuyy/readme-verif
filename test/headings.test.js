@@ -120,3 +120,9 @@ test('keeps the underscores that do not surround a text, as GitHub does', () => 
   assert.deepEqual(names('# _a __b__ c_'), ['a-b-c']);
   assert.deepEqual(names('# $_GET and $_POST'), ['_get-and-_post']);
 });
+
+test('reports a link to a heading that GitHub does not make, when the heading exists', () => {
+  assert.deepEqual(readme('# App\n## Some words\n[a](#some words)'), ['heading "#some words" not found (did you mean "#some-words"?)']);
+  assert.deepEqual(readme('# App\n[a](#https://x.y/z#b)'), ['heading "#https://x.y/z#b" not found (did you mean "https://x.y/z#b"?)']);
+  assert.deepEqual(readme('# App\n[a](#just a text) `[b](#some words)` [![c](d.svg)](#https://x.y)').filter((m) => m.startsWith('heading')), []);
+});

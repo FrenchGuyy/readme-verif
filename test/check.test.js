@@ -680,3 +680,50 @@ test('skips what GitHub does not show as a link, and links that a script complet
   assert.deepEqual(linesOf('[a]({root}a.md) ![b]({root}b.png)'), []);
   assert.deepEqual(linesOf('[a](<gone a.md>)\n[b](<gone.md> "title")\n[c](gone.md (title))\n[d](gone.md "a (b) c")'), [1, 2, 3, 4]);
 });
+
+// Found by training on commits that fix a README, a CLAUDE.md or an AGENTS.md.
+const messagesIn = (document, text, files = {}) =>
+  check(document, project({ '.git/HEAD': '', ...files, [document]: text })).map((p) => p.message);
+
+test('reports links to the folder next to the repository', () => {
+  const outside = 'is outside the repository, so this link does not work on GitHub';
+  assert.deepEqual(messagesIn('README.md', '[a](../other/README.md) [b](/../releases)'), [`file "../other/README.md" ${outside}`, `file "/../releases" ${outside}`]);
+  assert.deepEqual(messagesIn('app/README.md', '[a](../../docs/a.md)', { 'docs/a.md': '' }), [`file "../../docs/a.md" ${outside} (did you mean "../docs/a.md"?)`]);
+});
+
+test('accepts links that leave the repository but work on GitHub, or elsewhere', () => {
+  assert.deepEqual(messagesIn('README.md', '[a](../../issues) [b](../../../other) [c](../main/a.md) [d](../v1.2/a.md) [e](../release-2/a.md) [f](../blob/x/a.md)'), []);
+  assert.deepEqual(messagesIn('docs/guide.md', '[a](../../other/a.md)'), []);
+  assert.deepEqual(messagesIn('template/README.md', '[a](../../other/a.md)'), []);
+  assert.deepEqual(messagesIn('README.md', '[a](../other/a.md)', { 'mkdocs.yml': '' }).length, 1);
+  assert.deepEqual(check('README.md', project({ 'README.md': '[a](../other/a.md)' })), []); // not a repository
+});
+
+test('reports links to a page that Git ignores, but not to generated pages', () => {
+  const files = { '.gitignore': '/PLAN.md\n**/.claude/\ngenerated/\n*.key' };
+  assert.deepEqual(messagesIn('README.md', '[a](PLAN.md) [b](.claude/a.md)', files), ['file "PLAN.md" not found (Git ignores it)', 'file ".claude/a.md" not found (Git ignores it)']);
+  assert.deepEqual(messagesIn('README.md', '`./PLAN.md` [a](generated/a.md) [b](a.key)\n[c](PLAN.md) (local only)', files), []);
+  assert.deepEqual(messagesIn('docs/guide.md', '[a](../PLAN.md)', files), []);
+});
+
+test('skips commands that the text announces for later, when there is no package.json', () => {
+  const text = 'These commands work once the `scaffold` branch is merged.\n\nYou need Node.js.\n\n```bash\nnpm run dev\n```';
+  assert.deepEqual(messagesIn('README.md', text), []);
+  assert.equal(messagesIn('README.md', text, { 'package.json': '{}' }).length, 1);
+  assert.equal(messagesIn('README.md', `${text}\n\n## Other\n\n\`npm run dev\``).length, 1);
+});
+
+test('does not take a sentence with an address for a command', () => {
+  assert.deepEqual(linesOf(block('# Recommended use pnpm https://pnpm.io/installation', 'pnpm no:script')), [3]);
+});
+
+test('without a package.json at the root, a script may come from a deeper folder', () => {
+  const files = { 'programs/vault/test/package.json': '{"scripts":{"test:all":"x"}}' };
+  assert.deepEqual(messagesIn('README.md', '`npm run test:all`', files), []);
+  assert.equal(messagesIn('README.md', '`npm run test:no`', files).length, 1);
+});
+
+test('skips the file that a program makes, when a setting chooses its place', () => {
+  assert.deepEqual(linesOf('| `DB_PATH` | `src/app.db` |\n\n`LOG_FILE`=`src/app.log`'), []);
+  assert.deepEqual(linesOf('| `DB_PATH` | `src/app.yml` |\n\nOpen `src/app.db`'), [1, 3]);
+});

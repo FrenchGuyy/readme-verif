@@ -12,6 +12,9 @@ const COMMON_SCRIPTS = new Set([
 // The text may also mean a folder without naming it: "change into its directory and run ...".
 const UNNAMED_FOLDER = /\b(?:in|into|inside|from)\s+(?:the|its|each|their|any|that)\s+(?:(?:package|example|app|module|workspace|plugin)(?:['’]s)?\s+)?(?:folder|directory)\b/i;
 
+// "These commands work once the first branch is merged".
+const LATER = /\bcommands?\s+(?:will\s+)?(?:only\s+)?(?:work|exist|be\s+available)s?\s+(?:once|after|when)\b/i;
+
 export function parse(text) {
   const commands = /(?<![\w.@\/-])(npm|pnpm|yarn)\s+([^#]*?)(?=\s(?:npm|pnpm|yarn)\s|#|$)/g;
   return [...text.matchAll(commands)]
@@ -42,6 +45,8 @@ function parseScript(program, words) {
   const name = (words[i] ?? '').replace(/^["'`]+|["'`.,:!?)\]]+$/g, '');
   // yarn starts what it prints with its version: `yarn run v1.22.19`.
   if (/^v\d+\.\d+\.\d+$/.test(name)) return null;
+  // An address: "# pnpm https://pnpm.io" is a sentence.
+  if (name.includes('://')) return null;
   // Any other character means a placeholder, such as <script>.
   return /^[\w:.@\/-]+$/.test(name) ? { program, short, name } : null;
 }
@@ -69,7 +74,8 @@ export function check(item, folder, project) {
     // The script may come from a submodule.
     if (submodules(project).length) return null;
     // Or from a folder that the text does not name, such as website/.
-    if (project.list().some((other) => hasScript(other, name, project))) return null;
+    if (project.folders().some((other) => hasScript(other, name, project))) return null;
+    if (LATER.test(item.section.text)) return null;
     return `command "${command}" is mentioned, but there is no package.json`;
   }
 

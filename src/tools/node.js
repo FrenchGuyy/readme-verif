@@ -1,6 +1,6 @@
 // npm, pnpm and yarn: scripts from package.json.
-import { submodules } from '../git.js';
-import { followCds, isNamed, isTemplate, listNames, mentionedFolders, resolve } from '../paths.js';
+import { inSubmodule, isIgnored, submodules } from '../git.js';
+import { followCds, GENERATED_FOLDERS, isNamed, isTemplate, listNames, mentionedFolders, placesOf, resolve } from '../paths.js';
 
 // `yarn x` runs either a script or an installed program, and we cannot always tell
 // which. So this form is only reported for names that are usually scripts.
@@ -24,9 +24,11 @@ export function parse(text) {
 
 /**
  * Recognizes `npm run x`, `pnpm run x`, `yarn run x` and the short forms
- * `pnpm x` and `yarn x`. Returns { program, short, name }, or null.
+ * `pnpm x` and `yarn x`. Returns { program, short, name }, or null. With
+ * `npm --prefix site run x`, there is also a `directory`.
  */
-function parseScript(program, words) {
+function parseScript(program, allWords) {
+  const { words, directory } = program === 'npm' ? takePrefix(allWords) : { words: allWords };
   // Options before the name. With pnpm and yarn they often select another package
   // (--filter, -r, --cwd...), so --silent is the only one we can safely skip over.
   let short = true;
@@ -40,7 +42,7 @@ function parseScript(program, words) {
     if (short) return null;
     // npm also accepts its own options after the name, up to `--`.
     const end = words.includes('--') ? words.indexOf('--') : words.length;
-    if (words.slice(0, end).some((o) => /^(-w|-ws|-C|--(workspaces?|prefix|if-present)(=.*)?)$/.test(o))) return null;
+    if (words.slice(0, end).some((o) => /^(-w|-ws|--(workspaces?|if-present)(=.*)?)$/.test(o))) return null;
   }
   const name = (words[i] ?? '').replace(/^["'`]+|["'`.,:!?)\]]+$/g, '');
   // yarn starts what it prints with its version: `yarn run v1.22.19`.
@@ -48,10 +50,27 @@ function parseScript(program, words) {
   // An address: "# pnpm https://pnpm.io" is a sentence.
   if (name.includes('://')) return null;
   // Any other character means a placeholder, such as <script>.
-  return /^[\w:.@\/-]+$/.test(name) ? { program, short, name } : null;
+  if (!/^[\w:.@\/-]+$/.test(name)) return null;
+  if (directory === undefined) return { program, short, name };
+  // The same goes for the folder, such as <folder> or $DIR.
+  return /^[\w.@\/-]+$/.test(directory) ? { program, short, name, directory } : null;
+}
+
+/** Takes `--prefix site`, `--prefix=site` or `-C site` out of the words, up to `--`. */
+function takePrefix(allWords) {
+  const words = [];
+  let directory;
+  for (let i = 0; i < allWords.length; i++) {
+    if (allWords[i] === '--') return { words: [...words, ...allWords.slice(i)], directory };
+    const option = allWords[i].match(/^(?:--prefix|-C)(?:=(.*))?$/);
+    if (option) directory = (option[1] ?? allWords[++i] ?? '').replace(/^(["'])(.*)\1$/, '$2');
+    else words.push(allWords[i]);
+  }
+  return { words, directory };
 }
 
 export function check(item, folder, project) {
+  if (item.directory !== undefined) return checkPrefix(item, folder, project);
   const { program, short, name, cds } = item;
   // An older command of yarn itself.
   if (program === 'yarn' && short && name === 'check') return null;
@@ -81,11 +100,7 @@ export function check(item, folder, project) {
 
   const manifest = readManifest(file, project);
   const scripts = manifest.scripts ?? {};
-  if (Object.hasOwn(scripts, name) || name === 'env' || name === 'restart') return null;
-  // `npm run lint/test` is short for two scripts.
-  if (name.split('/').some((part) => Object.hasOwn(scripts, part))) return null;
-  // npm provides a default `start` script when server.js exists.
-  if (name === 'start' && project.type(resolve(current, 'server.js'))) return null;
+  if (accepts(scripts, name, current, project)) return null;
 
   const root = project.type('package.json') ? readManifest('package.json', project) : {};
   // Docs in a subfolder often mention scripts meant to be run from the root.
@@ -104,6 +119,46 @@ export function check(item, folder, project) {
   // But in a package with its own docs, it is the folder of these docs.
   if (!cds.length && !current && UNNAMED_FOLDER.test(item.sentence) && project.folders().some((f) => hasScript(f, name, project))) return null;
   return `command "${command}" does not exist (available: ${listNames(Object.keys(scripts))})`;
+}
+
+/**
+ * Checks `npm --prefix site run x`. Here npm only reads site/package.json, without walking up.
+ * An unknown folder may belong to the reader's project, so it is not reported.
+ */
+function checkPrefix(item, folder, project) {
+  const { name, directory } = item;
+  const current = followCds(folder, item, project);
+  if (current === null || isTemplate(folder)) return null;
+  // The command may start from the folder of the document, from the root, or from a folder
+  // that the text names.
+  const starts = [current, folder, ...mentionedFolders(item, folder, project)];
+  const targets = [...new Set(starts.flatMap((start) => placesOf(directory, start)))]
+    .filter((target) => target !== null && project.type(resolve(target, 'package.json')) === 'file');
+  if (!targets.length) return null;
+
+  let available;
+  for (const target of targets) {
+    if (isTemplate(target) || inSubmodule(target, project) || (target && isIgnored(target, project))
+      || target.split('/').some((part) => GENERATED_FOLDERS.includes(part))) return null;
+    let scripts;
+    try {
+      scripts = readManifest(resolve(target, 'package.json'), project).scripts ?? {};
+    } catch {
+      return null; // a folder that is only named may hold a template
+    }
+    if (accepts(scripts, name, target, project)) return null;
+    available ??= Object.keys(scripts);
+  }
+  return `command "npm --prefix ${directory} run ${name}" does not exist (available: ${listNames(available)})`;
+}
+
+/** Tells if npm can run this name with the scripts of a folder. */
+function accepts(scripts, name, folder, project) {
+  if (Object.hasOwn(scripts, name) || name === 'env' || name === 'restart') return true;
+  // `npm run lint/test` is short for two scripts.
+  if (name.split('/').some((part) => Object.hasOwn(scripts, part))) return true;
+  // npm provides a default `start` script when server.js exists.
+  return name === 'start' && Boolean(project.type(resolve(folder, 'server.js')));
 }
 
 function hasScript(folder, name, project) {

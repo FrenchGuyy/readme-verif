@@ -46,7 +46,36 @@ test('checks every command on a line', () => {
 });
 
 test('skips placeholders and commands aimed at another package', () => {
-  assert.deepEqual(linesOf(block('npm run <script>', 'npm run', 'npm run # list', 'npm run x -w client', 'npm run x --prefix client')), []);
+  assert.deepEqual(linesOf(block('npm run <script>', 'npm run', 'npm run # list', 'npm run x -w client', 'npm run x --workspace=client')), []);
+});
+
+test('checks the folder that npm --prefix names', () => {
+  const r = check('README.md', project({ ...base, 'README.md': block('npm --prefix client run missing') }));
+  assert.deepEqual(r, [{
+    line: 2,
+    message: 'command "npm --prefix client run missing" does not exist (available: web)',
+  }]);
+  assert.deepEqual(linesOf(block('npm --prefix=client run x', 'npm -C ./client/ run x', 'npm run x --prefix "client"', 'npm run --prefix client x')), [2, 3, 4, 5]);
+  assert.deepEqual(linesOf(block('npm --prefix client run web', 'npm run web --prefix=client -- --prefix x')), []);
+  // npm does not use the scripts of the root here.
+  assert.deepEqual(linesOf(block('npm --prefix client run dev')), [2]);
+  assert.deepEqual(linesOf('Run `npm --prefix client run missing`.'), [1]);
+});
+
+test('finds where the folder of npm --prefix starts', () => {
+  const files = { 'client/admin/package.json': '{"scripts":{"admin":"x"}}' };
+  assert.deepEqual(linesOf(block('cd client', 'npm --prefix admin run admin', 'npm --prefix admin run missing'), {}, files), [4]);
+  const guide = (text) => check('docs/guide.md', project({ ...base, 'docs/guide.md': text })).map((p) => p.line);
+  assert.deepEqual(guide(block('npm --prefix client run web', 'npm --prefix ../client run web', 'npm --prefix ../client run missing')), [4]);
+});
+
+test('skips npm --prefix when the folder or the script is not certain', () => {
+  assert.deepEqual(linesOf(block('npm --prefix app run x', 'npm --prefix docs run x', 'npm --prefix ../client run x', 'npm --prefix <folder> run x', 'npm --prefix $DIR run x', 'npm run x --prefix')), []);
+  assert.deepEqual(linesOf(block('npm --prefix client run x --if-present', 'npm --prefix client test', 'npm --prefix client install', 'npm --prefix client run x -w y')), []);
+  assert.deepEqual(linesOf(block('npm --prefix client run start'), {}, { 'client/server.js': '' }), []);
+  const other = '{"scripts":{"y":"x"}}';
+  assert.deepEqual(linesOf(block('npm --prefix dist run x', 'npm --prefix my-template run x', 'npm --prefix broken run x'), {}, { 'broken/package.json': '{{ name }}', 'dist/package.json': other, 'my-template/package.json': other }), []);
+  assert.deepEqual(linesOf(block('npm --prefix lib run x', 'npm --prefix out run x'), {}, { 'lib/package.json': other, 'out/package.json': other, '.gitmodules': 'path = lib', '.gitignore': 'out/' }), []);
 });
 
 test('leaves options after -- to the script', () => {

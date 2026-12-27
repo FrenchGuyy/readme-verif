@@ -727,3 +727,35 @@ test('skips the file that a program makes, when a setting chooses its place', ()
   assert.deepEqual(linesOf('| `DB_PATH` | `src/app.db` |\n\n`LOG_FILE`=`src/app.log`'), []);
   assert.deepEqual(linesOf('| `DB_PATH` | `src/app.yml` |\n\nOpen `src/app.db`'), [1, 3]);
 });
+
+test('just after a clone, finds the folder in `cd project/folder`', () => {
+  const clone = (command) => linesOf(block('git clone https://github.com/a/app.git', 'cd app/client', command));
+  assert.deepEqual(clone('npm run web'), []);
+  assert.deepEqual(clone('npm run gone'), [4]);
+  assert.deepEqual(linesOf(block('cd app/gone', 'npm run web')), [3]);
+});
+
+test('the links of a README model start from the folder of the README', () => {
+  const files = { 'img/a.png': '' };
+  assert.deepEqual(messagesIn('md/README_TEMPLATE.md', '![a](./img/a.png)', files), []);
+  assert.deepEqual(messagesIn('md/README_TEMPLATE.md', '![a](./old/a.png)', files), ['file "./old/a.png" not found (did you mean "img/a.png"?)']);
+  assert.equal(messagesIn('md/other.md', '![a](./img/a.png)', files).length, 1);
+});
+
+test('skips the files that a command of the same section makes', () => {
+  const text = (folder) => `${block(`$ xo pg://localhost/db -o ${folder} --template-path templates/`)}\n\nSee \`${folder}/user.go\`.`;
+  assert.deepEqual(messagesIn('README.md', text('models'), { 'models/a.go': '' }), []);
+  assert.equal(messagesIn('README.md', text('src'), { 'src/a.go': '' }).length, 1);
+  assert.equal(messagesIn('README.md', `${text('models')}\n\n## Next\n\n\`models/b.go\``, { 'models/a.go': '' }).length, 1);
+});
+
+test('skips files that the text says may be absent', () => {
+  assert.deepEqual(linesOf('It changes `docs/plan.yml`.\nWhen `docs/plan.yml` is absent, it writes one.'), []);
+});
+
+test('skips the settings of coding assistants, except in the documents of the project itself', () => {
+  const files = { '.gemini/a.md': '', '.cursor/a.md': '' };
+  assert.deepEqual(messagesIn('README.md', '`.gemini/settings.json` `.cursor/mcp.json`', files), []);
+  assert.equal(messagesIn('AGENTS.md', '`.gemini/settings.json`', files).length, 1);
+  assert.equal(messagesIn('README.md', '`.gemini/rules.md`', files).length, 1);
+});

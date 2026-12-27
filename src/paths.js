@@ -38,8 +38,8 @@ export function followCds(folder, { cds, home = '' }, project) {
   for (const { path, created, cloned } of cds) {
     const outside = /^(\.\.\/)+[\w.-]/.test(path) && resolve(current, path) === null;
     // After an unknown folder, `cd ../web` may still be about web/.
-    // Just after `git clone`, `cd name` leads to the project itself.
-    const places = cloned ? [resolve(current, path), resolve('', path)] : placesOf(path, current);
+    // Just after `git clone`, `cd name` leads to the project itself, and `cd name/web` to web/.
+    const places = cloned ? [path, path.replace(/^(?:\.\/)*[^/]+\/(?=[^/])/, '')].flatMap((p) => [resolve(current, p), resolve('', p)]) : placesOf(path, current);
     const known = [...places, outside ? resolve('', path.replace(/^(\.\.\/)+/, '')) : null]
       .find((f) => f !== null && project.type(f) === 'folder');
     if (known === undefined) {

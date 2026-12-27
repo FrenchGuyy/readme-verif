@@ -39,7 +39,10 @@ const OPENAPI_README = /\]\(([\w./-]{0,100}README\.md)#documentation-for-(?:api-
 const SITE_SETTINGS = /^(?:(?:mkdocs|properdocs|antora|_config)\.ya?ml|(?:docusaurus|astro)\.config\.\w+|\.(?:vitepress|vuepress)|\.dumirc\.\w+|conf\.py|(?:book|hugo|zensical)\.toml|(?:docs|mint)\.json|sidebars?\.\w+|_sidebar\.md|SUMMARY\.md)$/;
 
 // Files that coding assistants read in any project, so a document about an assistant names them.
-const FOR_ASSISTANTS = /^(?:\.\/)?\.github\/(?:copilot-instructions\.md$|mcp\.json$|instructions\/|prompts\/)/;
+const FOR_ASSISTANTS = /^(?:\.\/)?(?:\.github\/(?:copilot-instructions\.md$|mcp\.json$|instructions\/|prompts\/)|\.(?:claude|gemini)\/settings\.json$|\.(?:cursor|vscode)\/mcp\.json$|\.codex\/config\.toml$)/;
+
+// A model such as README_TEMPLATE.md, which a script turns into a README in another folder.
+const README_MODEL = /(^|\/)(?:readme[-_.](?:template|tmpl|tpl)|(?:template|tmpl|tpl)[-_.]readme)\.md$/i;
 
 // A skill made to be installed elsewhere explains the usual commands of another project.
 const SKILL_NOTES = /^(?:[^./][^/]*\/)*skills\/(?:.*\/)?references\//;
@@ -126,7 +129,11 @@ function checkPath({ type, path, section, isPage, setting, isPrivate }, document
   const candidates = [resolve(absolute ? '' : folder, path)];
   // `/guide.html` in docs/README.md: the site may start at docs/.
   for (let above = folder; type === 'link' && absolute && path.endsWith('.html') && above; above = resolve(above, '..')) candidates.push(resolve(above, path));
+  if (type === 'link' && README_MODEL.test(document)) {
+    for (let above = folder; above; above = resolve(above, '..')) candidates.push(resolve(above, `../${path}`));
+  }
   if (type === 'code') {
+    if (section.outputs?.some((made) => `${path.replace(/^(\.\/)+/, '')}/`.startsWith(`${made}/`))) return null;
     // The path may start from any folder above the document.
     for (let above = folder; above; above = resolve(above, '..')) candidates.push(resolve(above, `../${path}`));
     // If even the first folder is unknown, this is probably an example about
@@ -152,7 +159,8 @@ function checkPath({ type, path, section, isPage, setting, isPrivate }, document
   const found = suggest(path, candidates, folder, project);
   if (!found || found === document) return `file "${path}" not found`;
   let better = found;
-  if (type === 'link') better = absolute ? `/${found}` : pathFrom(folder, found);
+  // Nobody knows which folder the README of a model goes to.
+  if (type === 'link' && !README_MODEL.test(document)) better = absolute ? `/${found}` : pathFrom(folder, found);
   // `src/run.js` is short for a file next to the document.
   else if (folder && found.startsWith(`${folder}/`) && !project.type(path.split('/')[0])) better = found.slice(folder.length + 1);
   return `file "${path}" not found (did you mean "${better}"?)`;

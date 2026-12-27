@@ -19,21 +19,21 @@ It only reads files: it never runs the commands in your README.
 You need [Node.js](https://nodejs.org) 18 or later and Git. In a terminal, go to the root of your project (the folder that contains its README), then run:
 
 ```bash
-npx --allow-git=all github:FrenchGuyy/readme-verif#v0.2.8
+npx readme-verif
 ```
 
-The first time, npx asks if it can download the tool: answer `y`. The `--allow-git=all` option lets npm 12 and later run a tool from GitHub. It only applies to this command and does not change your npm settings.
+The first time, npx asks if it can download the tool: answer `y`.
 
 This checks the README. To check other files, list them, replacing `docs/guide.md` with your own. List only files that exist: if one is missing, the tool stops with a `file not found` error.
 
 ```bash
-npx --allow-git=all github:FrenchGuyy/readme-verif#v0.2.8 README.md docs/guide.md
+npx readme-verif README.md docs/guide.md
 ```
 
 To check a whole folder, use a pattern. `*` stands for any name, and `**` for any number of folders. Keep the quotes, or your terminal may replace the pattern itself and miss some files:
 
 ```bash
-npx --allow-git=all github:FrenchGuyy/readme-verif#v0.2.8 README.md "docs/**/*.md"
+npx readme-verif README.md "docs/**/*.md"
 ```
 
 A pattern only finds Markdown files. It leaves out `node_modules`, files that Git ignores, symbolic links, submodules and hidden folders, unless you name the hidden folder: `.github/*.md`. It also leaves out changelogs, because they often mention files that are gone.
@@ -41,13 +41,13 @@ A pattern only finds Markdown files. It leaves out `node_modules`, files that Gi
 It also works on instruction files for AI agents, such as `CLAUDE.md` or `AGENTS.md`. When they are out of date, they mislead the agent:
 
 ```bash
-npx --allow-git=all github:FrenchGuyy/readme-verif#v0.2.8 README.md CLAUDE.md
+npx readme-verif README.md CLAUDE.md
 ```
 
 To stop reporting an item, add `--ignore` followed by its name, without `npm run` or `make`. Repeat the option for each item:
 
 ```bash
-npx --allow-git=all github:FrenchGuyy/readme-verif#v0.2.8 --ignore start --ignore docs/guide.md
+npx readme-verif --ignore start --ignore docs/guide.md
 ```
 
 The exit code is 0 if all is well, 1 if problems were found, and 2 if the tool could not run, for example because of a missing file.

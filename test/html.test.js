@@ -64,6 +64,7 @@ test('skips a file whose content is just below, in a part to unfold', () => {
   const code = ['', '```yaml', 'a: 1', '```', '</details>'];
   assert.deepEqual(linesOf('<details>', '<summary><code>src/new.yml</code></summary>', ...code), []);
   assert.deepEqual(linesOf('<details><summary><b>`src/new.yml`</b></summary>', ...code), []);
+  assert.deepEqual(linesOf('<details>', '<summary>Full example (<code>src/new.yml</code>)</summary>', ...code), []);
   assert.deepEqual(linesOf('<details>', '<summary>See <code>src/gone.yml</code></summary>', ...code), [2]);
   assert.deepEqual(linesOf('<details>', '<summary><code>src/gone.yml</code></summary>', '', 'Some text.'), [2]);
 });

@@ -22,7 +22,7 @@ export function resolve(base, next) {
 }
 
 /** Where a path may start from: a folder, the project root, or a folder in between. */
-function placesOf(path, folder) {
+export function placesOf(path, folder) {
   const places = [resolve(folder, path), resolve('', path)];
   for (let above = folder && resolve(folder, '..'); above; above = resolve(above, '..')) places.push(resolve(above, path));
   return places;

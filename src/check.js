@@ -10,14 +10,21 @@ import { tools } from './tools/index.js';
 // your-app/, my-app/, foo.js, a/.../b or src/...js.
 const PLACEHOLDER = /(^|[^A-Za-z])v?(X\.Y|(?<=v)N|N{3,}|X{3,}|YYYY|MAJOR|MINOR)(?![A-Za-z])|[A-Z]_(?:NAME|TYPE|URL)(?![A-Za-z])|^[a-z_]+_url$|^\[[A-Z][A-Z_]*\]$|(^|\/)(your[-_]|\.\.\.|(my[-_](app|project|plugin|package|component|feature|skill)|[Ff]oo|[Bb]ar|[Bb]az)(?![\w-]))/;
 
-// In a text, also example.md, my_plugin.py or X.glsl. A link usually leads to a real file.
-const EXAMPLE_FILE = /(^|\/)(?:(?:example|you|X)\.|my[-_][\w-]+\.(?!md$))\w+$/;
+// In a text, also example.md, my_plugin.py, X.glsl or x.md. A link usually leads to a real file.
+const EXAMPLE_FILE = /(^|\/)(?:(?:example|you|X)\.|x\.(?!(?:svg|png)$)|my[-_][\w-]+\.(?!md$))\w+$/;
+
+// And stt/myprovider.py, Sources/MyAppKit/a.swift or lib/LANG/a.md, unless this folder exists.
+const SAMPLE = /\/(?:(?:my(?:app|plugin|provider|project|package|component|feature|skill|module|service|tool|extension)(?![a-z])|My(?:App|Plugin|Provider|Project|Package|Component|Feature|Skill|Module|Service|Tool|Extension)(?![a-z]))[^/]*|(?:NAME|APP|TASK|SLUG|ID|LANG|MODULE|PACKAGE|PLUGIN)(?=\/))/;
+
+// Files that a compiler makes, which are rarely in the repository.
+const COMPILED = /\.(?:so|dll|dylib|exe|o|a|class|pyc|pdb)$/i;
 
 // Changesets describe the next release, which deletes them.
 const CHANGESET = /(^|\/)\.changeset\/(?!readme)[\w-]+\.md$/i;
 
 // Links that a site generator or a script completes: `{{ url }}`, `{% url %}`, `{root}a.md` or Docusaurus's `@site/`.
-const SITE_SYNTAX = /\{[{%]|\{\w+\}|^@site\//;
+// Also a formula, such as `[f](x_{a-b})`.
+const SITE_SYNTAX = /\{[{%]|\{\w+\}|^@site\/|[_^]\{/;
 
 // The settings at the top of a page of a site.
 const PAGE = /^\uFEFF?---\r?\n(?:.*\r?\n){0,20}?(?:id|title|sidebar\w*):/;
@@ -26,7 +33,11 @@ const PAGE = /^\uFEFF?---\r?\n(?:.*\r?\n){0,20}?(?:id|title|sidebar\w*):/;
 const OLD_VERSION = /(^|\/)\w*versioned_docs\/version-/;
 
 // Plans, decisions, release notes and dated notes describe the project at another time.
-const OTHER_TIME = /(^|\/)(?:plans?|brainstorms?|proposals?|rfcs?|adrs?|decisions|archived?|backlog|completed|openspec|tickets|research|investigations?)\/|[-_](?:plan|archive)\.md$|(?:release[-_]?notes|changelog)(?:\/|[^/]*\.md$)|(^|\/)(?:roadmap|plan)s?(?![a-z])[^/]*\.md$|(^|[^\d])20\d\d(?<mark>[-_.]?)[01]\d\k<mark>[0-3]\d(?!\d)/i;
+const OTHER_TIME = /(^|\/)(?:plans?|brainstorms?|proposals?|rfcs?|adrs?|decisions|(?:[\w-]+[-_])?archived?|backlog|completed|done|hand-?offs|openspec|specs\/\d{3,}-[^/]+|tickets|research|investigations?|\.planning|\.superpowers)\/|[-_](?:plan|archive)\.md$|(?:release[-_]?notes|changelog)(?:\/|[^/]*\.md$)|(^|\/)(?:roadmap|plan|backlog|hand-?off)s?(?![a-z])[^/]*\.md$|(^|\/)releases\/(?:.*\/)?v?\d+\.\d[^/]*\.md$|(^|[^\d])20\d\d(?<mark>[-_.]?)[01]\d\k<mark>[0-3]\d(?!\d)/i;
+
+// So do the reports at the root or in the docs, but not the feature of a program named "reports",
+// nor a README, which says how to make them.
+const REPORT = /^(?:docs?\/(?:.*\/)?)?reports\/(?!(?:.*\/)?readme\.md$)/i;
 
 // The Markdown files of a test folder are often data, except those written for people,
 // such as README.md or TESTING.md.
@@ -52,6 +63,9 @@ const USUAL_SCRIPT = /^(?:build|deploy|dev|export|lint|preview|serve|start|test)
 // that chooses the place: "| `DB_PATH` | `data/app.db` |".
 const MADE_BY_PROGRAM = /\.(?:db|sqlite3?|log|pid|sock)$/i;
 
+// Many sites make a version of their pages for assistants.
+const LLMS_FILE = /(^|\/)llms(?:-\w+)?\.txt$/;
+
 const MAX_PATH = 500;
 
 const LANGUAGES = ['js', 'ts', 'python', 'java', 'csharp', 'go', 'rust', 'ruby', 'php', 'kotlin', 'swift'];
@@ -74,7 +88,7 @@ export function check(document, project, { ignore = [] } = {}) {
   const ignored = new Set(ignore.map(toName));
 
   const text = project.read(document);
-  const onlyLinks = [OLD_VERSION, OTHER_TIME].some((kind) => kind.test(document));
+  const onlyLinks = [OLD_VERSION, OTHER_TIME, REPORT].some((kind) => kind.test(document));
   const openApiReadme = text.match(OPENAPI_README)?.[1];
   for (const item of extract(text)) {
     if (ignored.has(toName(item.name ?? item.path)) || (onlyLinks && (item.type === 'command' || item.type === 'code'))) continue;
@@ -82,7 +96,7 @@ export function check(document, project, { ignore = [] } = {}) {
     if (item.type === 'link' && item.path === openApiReadme) continue;
     if (item.type === 'command' && !FOR_PROJECT.test(document) && ((SKILL_NOTES.test(document) && USUAL_SCRIPT.test(item.name)) || addsScript(text, item.name))) continue;
     if (item.type === 'code' && FOR_ASSISTANTS.test(item.path) && !FOR_PROJECT.test(document)) continue;
-    const message = item.type === 'command' ? checkCommand(item, folder, project)
+    const message = item.type === 'command' ? checkCommand({ ...item, text, isGuide: !isReadme(document) && !FOR_PROJECT.test(document) }, folder, project)
       : item.type === 'heading' ? checkHeading(item, document, folder, project)
       : checkPath({ ...item, isPage: PAGE.test(text) }, document, folder, project);
     if (message) problems.set(`${item.line} ${message}`, { line: item.line, message });
@@ -107,10 +121,27 @@ function checkCommand(item, folder, project) {
   // The reader may be back in the first folder, or may have gone to a folder that we do
   // not know, so the command must be wrong everywhere.
   const places = [item.cds, item.newCds ?? item.cds].flatMap((cds) => [{ cds }, { cds, home: folder }]);
+  if (isOtherProject(item.sentence.match(/\b(?:in|from|inside)\s+`(\.\.\/[^`\s]+)`/i)?.[1], folder, project)) return null;
   return places.every((place) => checkWith({ ...item, ...place }, folder, project)) ? message : null;
 }
 
-function checkPath({ type, path, section, isPage, setting, isPrivate }, document, folder, project) {
+/** Tells if a part of a path is an example name, which is not the name of a folder of the project. */
+function isSample(path, folder, project) {
+  const match = path.match(SAMPLE);
+  if (!match) return false;
+  const start = path.slice(0, match.index + match[0].length);
+  return ![folder, ''].some((f) => project.type(resolve(f, start)));
+}
+
+/** Tells if a text such as "`x` in `../other`" or "`x` in `owner/other`" names another project. */
+function isOtherProject(place, folder, project) {
+  if (!place) return false;
+  if (place.startsWith('../')) return resolve(folder, place) === null;
+  return /^[\w.-]+\/[\w-][\w.-]*$/.test(place) && !/\.[a-z]+$/.test(place)
+    && ![folder, ''].some((start) => project.type(resolve(start, place.split('/')[0])));
+}
+
+function checkPath({ type, path, section, isPage, setting, isPrivate, place }, document, folder, project) {
   // Longer than a real path, and slow to look for.
   if (path.length > MAX_PATH) return null;
   if (PLACEHOLDER.test(path) || GITHUB_PAGE.test(path) || CHANGESET.test(path)) return null;
@@ -118,8 +149,9 @@ function checkPath({ type, path, section, isPage, setting, isPrivate }, document
   if (type === 'link' && (!/[\p{L}\p{N}]/u.test(path) || /^\\[a-z]/i.test(path) || SITE_SYNTAX.test(path) || isForLanguage(path, folder, project) || isSiteLabel(path, document, folder, project)
     || isNextPage(path, document, folder, project) || isPageElsewhere(path, document, project)
     || (isPage && isRoute(path, document, folder, project)))) return null;
-  if (type === 'code' && setting && MADE_BY_PROGRAM.test(path)) return null;
-  if (type === 'code' && (/^\.git(?:hub\/aw)?\//.test(path) || EXAMPLE_FILE.test(path) || isSymbol(path, folder, project))) return null;
+  if (type === 'link' && LLMS_FILE.test(path) && !isOnGitHub(document)) return null;
+  if (type === 'code' && ((setting && MADE_BY_PROGRAM.test(path)) || COMPILED.test(path) || isOtherProject(place, folder, project))) return null;
+  if (type === 'code' && (/^\.git(?:hub\/aw)?\//.test(path) || EXAMPLE_FILE.test(path) || isSample(path, folder, project) || isSymbol(path, folder, project))) return null;
 
   const absolute = path.startsWith('/');
   // `/page` starts at the repository root on GitHub, but at the site root in published
@@ -151,7 +183,7 @@ function checkPath({ type, path, section, isPage, setting, isPrivate }, document
     // null: outside the project, like `../../issues`, which is a GitHub page.
     if (candidate === null || project.type(candidate)) return null;
     if (type === 'link' && (isSitePage(candidate, project) || isStatic(candidate, project) || isCollection(candidate, project))) return null;
-    if (candidate.split('/').some((part) => GENERATED_FOLDERS.includes(part))) return null;
+    if (isGenerated(candidate, type, document, project)) return null;
     if (inSubmodule(candidate, project)) return null;
     if (isIgnored(candidate, project)) return type === 'link' && !isPrivate && isPrivatePage(candidate, document, project) ? `file "${path}" not found (Git ignores it)` : null;
   }
@@ -164,6 +196,20 @@ function checkPath({ type, path, section, isPage, setting, isPrivate }, document
   // `src/run.js` is short for a file next to the document.
   else if (folder && found.startsWith(`${folder}/`) && !project.type(path.split('/')[0])) better = found.slice(folder.length + 1);
   return `file "${path}" not found (did you mean "${better}"?)`;
+}
+
+/**
+ * Tells if a path goes through a folder that a program makes, such as dist/ or build/. When
+ * this folder is part of the repository, a link to one of its files should work. But a document
+ * in dist/ is often a copy, whose links work in the original.
+ */
+function isGenerated(path, type, document, project) {
+  const parts = path.split('/');
+  const first = parts.findIndex((part) => GENERATED_FOLDERS.includes(part));
+  if (first === -1) return false;
+  const folder = parts.slice(0, first + 1).join('/');
+  return type !== 'link' || parts[first] === 'node_modules' || /(^|\/)dist\//.test(document) || !project.type('.git')
+    || project.type(folder) !== 'folder' || isIgnored(folder, project);
 }
 
 /**

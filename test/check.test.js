@@ -46,7 +46,87 @@ test('checks every command on a line', () => {
 });
 
 test('skips placeholders and commands aimed at another package', () => {
-  assert.deepEqual(linesOf(block('npm run <script>', 'npm run', 'npm run # list', 'npm run x -w client', 'npm run x --prefix client')), []);
+  assert.deepEqual(linesOf(block('npm run <script>', 'npm run', 'npm run # list', 'npm run x -w client', 'npm run x --workspace=client')), []);
+});
+
+test('checks the folder that npm --prefix names', () => {
+  const r = check('README.md', project({ ...base, 'README.md': block('npm --prefix client run missing') }));
+  assert.deepEqual(r, [{
+    line: 2,
+    message: 'command "npm --prefix client run missing" does not exist (available: web)',
+  }]);
+  assert.deepEqual(linesOf(block('npm --prefix=client run x', 'npm -C ./client/ run x', 'npm run x --prefix "client"', 'npm run --prefix client x')), [2, 3, 4, 5]);
+  assert.deepEqual(linesOf(block('npm --prefix client run web', 'npm run web --prefix=client -- --prefix x')), []);
+  // npm does not use the scripts of the root here.
+  assert.deepEqual(linesOf(block('npm --prefix client run dev')), [2]);
+  assert.deepEqual(linesOf('Run `npm --prefix client run missing`.'), [1]);
+});
+
+test('finds where the folder of npm --prefix starts', () => {
+  const files = { 'client/admin/package.json': '{"scripts":{"admin":"x"}}' };
+  assert.deepEqual(linesOf(block('cd client', 'npm --prefix admin run admin', 'npm --prefix admin run missing'), {}, files), [4]);
+  const guide = (text) => check('docs/guide.md', project({ ...base, 'docs/guide.md': text })).map((p) => p.line);
+  assert.deepEqual(guide(block('npm --prefix client run web', 'npm --prefix ../client run web', 'npm --prefix ../client run missing')), [4]);
+});
+
+test('reports the letter case of the folder of npm --prefix', () => {
+  const files = { 'apps/web/package.json': '{"scripts":{"build":"x"}}' };
+  const messages = (text, document = 'README.md', more = {}) =>
+    check(document, project({ ...base, ...files, ...more, [document]: text })).map((p) => p.message);
+  const expected = 'folder "apps/Web" not found (did you mean "apps/web"?)';
+  assert.deepEqual(messages(block('npm --prefix apps/Web run build')), [expected]);
+  assert.deepEqual(messages('Run `npm run build --prefix=apps/Web`.'), [expected]);
+  assert.deepEqual(messages(block('npm --prefix ./Apps/web/ run build')), ['folder "./Apps/web/" not found (did you mean "./apps/web"?)']);
+  assert.deepEqual(messages(block('npm --prefix ../Client run web'), 'docs/guide.md'), ['folder "../Client" not found (did you mean "../client"?)']);
+  assert.deepEqual(messages(block('cd apps', 'npm --prefix Web run build')), ['folder "Web" not found (did you mean "web"?)']);
+
+  // Another folder with this name does not matter without a package.json, or when it is written the same way.
+  assert.deepEqual(messages(block('npm --prefix Web run build'), 'apps/README.md', { 'web/a.js': '' }), ['folder "Web" not found (did you mean "web"?)']);
+  assert.deepEqual(messages(block('npm --prefix Web run build'), 'apps/README.md', { 'web/package.json': '{}' }), ['folder "Web" not found (did you mean "web"?)']);
+
+  // Any other folder may belong to the reader's project.
+  assert.deepEqual(messages(block('npm --prefix apps/website run build', 'npm --prefix Docs run build', 'npm --prefix CLIENT run web')), []);
+  // Both exist, or it is not clear which one is meant.
+  assert.deepEqual(messages(block('npm --prefix apps/Web run build'), 'README.md', { 'apps/Web/a.js': '' }), []);
+  assert.deepEqual(messages(block('npm --prefix apps/Web run build'), 'README.md', { 'apps/WEB/package.json': '{}' }), []);
+  // The reader makes this folder, or Git ignores it.
+  assert.deepEqual(messages(block('git clone https://x.y/a/Client', 'npm --prefix Client run web')), []);
+  assert.deepEqual(messages(block('npm create vite@latest Client', 'npm --prefix Client run dev')), []);
+  assert.deepEqual(messages(block('npm --prefix Client run web'), 'README.md', { '.gitignore': 'Client/' }), []);
+});
+
+test('only a command that makes the folder hides its letter case', () => {
+  const problems = (first) => linesOf(block(first, 'npm --prefix Client run web'));
+  assert.deepEqual(problems('npx --prefix Client playwright install'), [3]);
+  assert.deepEqual(problems('npx pnpm --dir Client install'), [3]);
+  assert.deepEqual(problems('git clone https://x.y/a/ClientTools'), [3]);
+  assert.deepEqual(problems('git clone https://x.y/a/Client.git'), []);
+  assert.deepEqual(problems('mkdir -p apps "Client"'), []);
+  assert.deepEqual(problems('npx create-react-app Client'), []);
+});
+
+test('skips a script name in capital letters, which is to be replaced', () => {
+  assert.deepEqual(linesOf(block('npm --prefix client run NAME', 'npm run YOUR_SCRIPT', 'npm run Name')), [4]);
+});
+
+test('npm --prefix . is about the folder where the reader is', () => {
+  assert.deepEqual(linesOf('Run it from client as `npm run web --prefix .`.'), []);
+  assert.deepEqual(linesOf(block('cd client', 'npm --prefix ./ run web', 'npm --prefix . run missing')), [4]);
+  assert.deepEqual(linesOf(block('npm --prefix . run missing')), [2]);
+});
+
+test('skips the result of a command that was run at another time', () => {
+  assert.deepEqual(linesOf('| `npm run no` | Passed |\n- `npm run no`: ✅ PASS, exit 0\n- `npm run no` passed.\n- Passed: `npm run no`\n| `npm run no` | **PASS** (0) |'), []);
+  assert.deepEqual(linesOf('`npm run no` must pass.\n`npm run no` | Passes the options\nMake sure `npm run no` passes.\n| `npm run no` | Failed |\nThe options passed to `npm run no`'), [1, 2, 3, 4, 5]);
+});
+
+test('skips npm --prefix when the folder or the script is not certain', () => {
+  assert.deepEqual(linesOf(block('npm --prefix app run x', 'npm --prefix docs run x', 'npm --prefix ../client run x', 'npm --prefix <folder> run x', 'npm --prefix $DIR run x', 'npm run x --prefix')), []);
+  assert.deepEqual(linesOf(block('npm --prefix client run x --if-present', 'npm --prefix client test', 'npm --prefix client install', 'npm --prefix client run x -w y')), []);
+  assert.deepEqual(linesOf(block('npm --prefix client run start'), {}, { 'client/server.js': '' }), []);
+  const other = '{"scripts":{"y":"x"}}';
+  assert.deepEqual(linesOf(block('npm --prefix dist run x', 'npm --prefix my-template run x', 'npm --prefix broken run x'), {}, { 'broken/package.json': '{{ name }}', 'dist/package.json': other, 'my-template/package.json': other }), []);
+  assert.deepEqual(linesOf(block('npm --prefix lib run x', 'npm --prefix out run x'), {}, { 'lib/package.json': other, 'out/package.json': other, '.gitmodules': 'path = lib', '.gitignore': 'out/' }), []);
 });
 
 test('leaves options after -- to the script', () => {
@@ -536,10 +616,22 @@ const linesIn = (document, text, files = {}) =>
 test('plans, decisions and dated notes only have their links checked', () => {
   const text = '`src/no.js`\n[a](no.md)\n`npm run no`';
   for (const document of ['docs/plans/a.md', 'docs/adr/0001-a.md', 'docs/2026-02-14-a.md', 'ROADMAP.md', 'docs/a-plan.md',
-    'docs/release-notes.md', 'docs/release-notes/v2.md', 'docs/work-archive.md', 'docs/backlog/a.md', 'docs/research/a.md']) {
+    'docs/release-notes.md', 'docs/release-notes/v2.md', 'docs/work-archive.md', 'docs/backlog/a.md', 'docs/research/a.md',
+    'specs/002-audio/tasks.md', 'docs/releases/v1.2.0.md', 'HANDOFF.md', 'docs/hand-offs/a.md', 'docs/backlog.md', 'tasks/done/a.md', 'tasks/finished_archived/a.md']) {
     assert.deepEqual(linesIn(document, text), [2], document);
   }
-  for (const document of ['docs/planes.md', 'docs/planning.md', 'docs/releasing.md', 'RELEASES.md', 'docs/archives.md', 'docs/2026-a.md', 'docs/issue-20261399.md', 'docs/a.md']) {
+  for (const document of ['docs/planes.md', 'docs/planning.md', 'docs/releasing.md', 'RELEASES.md', 'docs/archives.md', 'docs/2026-a.md', 'specs/audio.md', 'docs/releases/v143-readiness.md', 'docs/releases/how-to.md', 'docs/issue-20261399.md', 'docs/a.md']) {
+    assert.deepEqual(linesIn(document, text), [1, 2, 3], document);
+  }
+});
+
+test('the reports and the notes of coding assistants only have their links checked', () => {
+  const text = '- Ran `npm --prefix client run lint`\n[a](no.md)\n`npm run no`';
+  for (const document of ['reports/a.md', 'docs/reports/ui/a.md', 'docs/v2/reports/a.md', '.planning/phases/a.md', '.superpowers/sdd/a.md']) {
+    assert.deepEqual(linesIn(document, text), [2], document);
+  }
+  // How to make the reports, or a part of the program with this name.
+  for (const document of ['reports/README.md', 'docs/reports/README.md', 'src/reports/guide.md', 'docs/reporting.md']) {
     assert.deepEqual(linesIn(document, text), [1, 2, 3], document);
   }
 });
@@ -758,4 +850,47 @@ test('skips the settings of coding assistants, except in the documents of the pr
   assert.deepEqual(messagesIn('README.md', '`.gemini/settings.json` `.cursor/mcp.json`', files), []);
   assert.equal(messagesIn('AGENTS.md', '`.gemini/settings.json`', files).length, 1);
   assert.equal(messagesIn('README.md', '`.gemini/rules.md`', files).length, 1);
+});
+
+test('skips a file of one commit, or of a branch that is not merged', () => {
+  const name = '405daacba9720731608dba46dd2c7592e62b40d5';
+  assert.deepEqual(linesOf(`At commit \`1394938\`, \`src/a.js\`\nFrom \`src/b.js\`, snapshot \`${name}\`.`), []);
+  assert.deepEqual(linesOf('The plan (`docs/a.md`, pull request 7, not on main yet).\nSee `docs/a.md` in pull request 7.'), []);
+  assert.deepEqual(linesOf('Commit `src/a.js`.\nThe main file is `src/b.js`, not `src/index.js`.'), [1, 2]);
+});
+
+test('skips a file or a command of another project named in the text', () => {
+  assert.deepEqual(linesOf('Use `src/a.js` in `owner/other`.\nRun `npm run no` in `../other`.'), []);
+  assert.deepEqual(linesOf('Use `src/a.js` in `client/lib`.\nRun `npm run no` to put files in `dist/assets`.'), [1, 2]);
+});
+
+test('skips example names in the middle of a path, unless they are real', () => {
+  assert.deepEqual(linesOf('`src/x.md` `src/myprovider_stt.py` `src/MyAppKit/a.swift` `docs/LANG/a.md`'), []);
+  assert.deepEqual(linesOf('`src/MyApp/b.swift`\n`docs/LANG/b.md`\n`src/myself.js`', {}, { 'src/MyApp/a.swift': '', 'docs/LANG/a.md': '' }), [1, 2, 3]);
+});
+
+test('skips formulas and compiled files', () => {
+  assert.deepEqual(linesOf('$[f](x_{S-s}) = 0$ and `src/lib.so`'), []);
+  assert.deepEqual(linesOf('[lib](src/lib.so)'), [1]);
+});
+
+test('skips llms.txt in the pages of a site, but not in a README', () => {
+  assert.deepEqual(linesIn('site/page.md', '[a](llms.txt) [b](../llms-full.txt)'), []);
+  assert.deepEqual(linesOf('[a](llms.txt)'), [1]);
+});
+
+test('a guide in a project without any script explains the commands of others', () => {
+  const none = { 'package.json': '{"name":"x"}' };
+  assert.deepEqual(linesIn('agents/coder.md', 'Run `pnpm build`.\nRun `npm run no`.', none), [2]);
+  assert.deepEqual(linesIn('README.md', 'Run `pnpm build`.', none), [1]);
+  assert.deepEqual(linesIn('agents/coder.md', 'Run `pnpm build`.'), [1]);
+});
+
+test('checks links to a generated folder that is in the repository', () => {
+  const files = { '.git/HEAD': '', 'build/README.md': '' };
+  assert.deepEqual(linesOf('[a](build/no.md)\n[b](dist/no.js)\n`build/no.js`', {}, files), [1]);
+  assert.deepEqual(linesOf('[a](build/no.md)', {}, { ...files, '.gitignore': 'build' }), []);
+  assert.deepEqual(linesOf('[a](build/no.md)', {}, { 'build/README.md': '' }), []);
+  // A copy of the README made with the program.
+  assert.deepEqual(linesIn('dist/README.md', '[a](docs/no.md)', files), []);
 });

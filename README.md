@@ -69,7 +69,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-      - uses: FrenchGuyy/readme-verif@v0.2.9
+      - uses: FrenchGuyy/readme-verif@v0.2.10
 ```
 
 Mistakes are shown on the lines of the README that need fixing. GitHub only shows the first ones this way, so the page of the run lists them all.
@@ -77,7 +77,7 @@ Mistakes are shown on the lines of the README that need fixing. GitHub only show
 To choose the files or ignore some items, replace the last line with this block. Every option is optional, with one item per line:
 
 ```yaml
-      - uses: FrenchGuyy/readme-verif@v0.2.9
+      - uses: FrenchGuyy/readme-verif@v0.2.10
         with:
           files: |
             README.md
@@ -93,17 +93,17 @@ If your project is not at the root of the repository, add `working-directory` wi
 
 ## What it checks
 
-- **JavaScript commands**: `npm run`, `pnpm run` and `yarn run`, in shell blocks and in backticks, or in `<pre>` and `<code>`, compared with the nearest `package.json` and the one at the root.
+- **JavaScript commands**: `npm run`, `pnpm run` and `yarn run`, in shell blocks and in backticks, or in `<pre>` and `<code>`, compared with the nearest `package.json` and the one at the root. With `npm --prefix site run build`, the `package.json` of `site` is used, and nothing is reported if it does not exist, unless only the letter case is wrong (`Site` instead of `site`).
 - **Short forms** with pnpm and yarn, only for common names (`start`, `dev`, `build`, `test`...) or names that contain a colon. Other names may refer to an installed program, so they are not reported.
 - **make targets**, in the same places, compared with the `Makefile`. When a target could come from generated rules or from a file that is not in the repository, nothing is reported.
 - **Files** that links and images point to, and paths in backticks or in `<code>` that start with a folder of the project and end with an extension, even with a line number, such as `src/run.js:12`. Letter case matters, as it does on GitHub. When a missing file seems to have moved, the message suggests its new path, but only if there is one good match. Links to a folder next to the repository, such as `../other-project/README.md`, are reported too, because they do not work on GitHub.
 - **Headings** that links point to, such as `#install` or `guide.md#install`, with the names that GitHub gives them. The pages of a documentation site are left out, because each site generator names headings in its own way.
 
-It does not check web addresses, npm's short forms (`npm test`, `npm start`), other tools such as bun, commands aimed at another folder with an option (`--prefix`, `--workspace`, `--filter`), generated folders, or files that Git ignores or keeps in a submodule. There is one exception: a link to an ignored Markdown file is reported in a README, because this link does not work on GitHub.
+It does not check web addresses, npm's short forms (`npm test`, `npm start`), other tools such as bun, commands aimed at another folder with an option (such as `--workspace` or `--filter`, but `npm --prefix` is checked), generated folders, or files that Git ignores or keeps in a submodule. There are two exceptions, because these links do not work on GitHub: a link to an ignored Markdown file in a README, and a link to a missing file in a generated folder that is part of the repository.
 
-It also leaves out files that the text itself says are missing ("`old.js` was removed") or made by a program ("it writes `data.json`"), and commands that it says not to run. It only recognizes these sentences in English.
+It also leaves out files that the text itself says are missing ("`old.js` was removed") or made by a program ("it writes `data.json`"), and commands that it says not to run, or whose result it gives ("`npm run lint`: passed"). It only recognizes these sentences in English.
 
-In plans, decisions, release notes and dated notes, such as `docs/plans/`, `ROADMAP.md` or `2026-02-14-notes.md`, it only checks links. These documents describe the project at another time.
+In plans, numbered specs, decisions, reports, release notes, handoffs and dated notes, such as `docs/plans/`, `docs/reports/`, `ROADMAP.md` or `2026-02-14-notes.md`, it only checks links. These documents describe the project at another time.
 
 It checks nothing in the Markdown files of a `test` or `tests` folder, which are often data for the tests, except those written for people, such as `README.md`.
 

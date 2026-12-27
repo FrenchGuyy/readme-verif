@@ -138,14 +138,15 @@ export function extract(text) {
       const after = content.slice(end, end + 120).replace(REST_OF_LIST, '').replace(/<\/td>\s*<td\b[^<>]*>/i, '|');
       const isMissing = MISSING_BEFORE.test(before) || MISSING_AFTER.test(after)
         || TO_DELETE.test(content.slice(0, start)) || (nearby.endsWith('~~') && after.startsWith('~~')) || /<(?:del|s|strike)>$/i.test(nearby);
-      if (!isMissing && !/^\s+there\b/.test(after) && !NOT_TO_RUN.test(nearby) && !SUCH_AS.test(nearby)) items.push(...findCommands(code, newBlock(), line, mentions, `${nearby} ${after}`, section));
+      if (!isMissing && !/^\s+there\b/.test(after) && !NOT_TO_RUN.test(nearby) && !SUCH_AS.test(nearby)
+        && !HAS_PASSED.test(content.slice(end, end + 40)) && !PASSED.test(nearby)) items.push(...findCommands(code, newBlock(), line, mentions, `${nearby} ${after}`, section));
       const path = code.replace(LINE_NUMBERS, '');
       if (looksLikePath(path)) {
         if (isMissing || TO_CREATE.test(nearby) || (TO_CREATE.test(before) && !ADD.test(before)) || WRITTEN.test(before) || WRITTEN.test(nearby) || MADE_LATER.test(after) || PLANNED.test(after)
           || isTitleOfCode(content, lines, index)) absent.add(path);
         else if (!isLinkText(content, start, end)
-          && !OF_READER.test(before) && !EXAMPLE.test(nearby) && !ELSEWHERE.test(after)) {
-          items.push({ type: 'code', path, line, section, setting: SETTING.test(before) });
+          && !OF_READER.test(before) && !EXAMPLE.test(nearby) && !ELSEWHERE.test(after) && !AT_COMMIT.test(nearby)) {
+          items.push({ type: 'code', path, line, section, setting: SETTING.test(before), place: after.match(IN_PLACE)?.[1] });
         }
       }
       rest += `${content.slice(position, start)} `;
@@ -215,7 +216,9 @@ function isTitleOfCode(content, lines, index) {
   // It may be the title of a part to unfold: <summary>`src/a.js`</summary>.
   const isSummary = /<summary\b/i.test(content);
   const title = isSummary ? content.replace(/<\/?(?:details|summary|b|strong|i|em|h[1-6])(?:\s[^<>]*)?>/gi, '') : content;
-  if ((!isSummary && lines[index - 1]?.trim()) || !/^[\s>#*\d.)-]*`[^`]+`[\s:*]*$/.test(title)) return false;
+  // It may also end this title: <summary>Full example (`src/a.js`)</summary>.
+  const isTitle = isSummary ? /(?:^[\s>]*|[(（])`[^`]+`[\s:*)）]*$/ : /^[\s>#*\d.)-]*`[^`]+`[\s:*]*$/;
+  if ((!isSummary && lines[index - 1]?.trim()) || !isTitle.test(title)) return false;
   const next = lines[index + 1]?.trim() ? lines[index + 1] : lines[index + 2];
   return /^[\s>]*(?:<pre\b|`{3,}|~{3,})(?!\s*(?:bash|sh|shell|zsh|console|powershell)\b)/.test(next ?? '');
 }
@@ -274,8 +277,15 @@ const MADE_LATER = /^(?:\s+file)?,?\s+(?:(?:which|that)\s+)?(?:exists?\b|(?:is|a
 // The folder or file that a command makes: `xo db -o models`. A source folder also holds files written by people.
 const OUTPUT = /\s(?:-o|--out(?:put)?(?:-?(?:dir|file|path))?)[\s=]+["']?(?:\.\/)*(?!(?:src|app|lib)\/*["']?(?:\s|$))(\w[\w./-]*?)\/*["']?(?=\s|$)/g;
 
-// Words after a file of another project: "`x` in your app", "`x` in the backend repository".
-const ELSEWHERE = /^(?:\s+file)?\s+(?:in|inside|from|of)\s+(?:your\b|(?:that|the)\s+installed\b|(?:the\s+)?(?!(?:the|this|our|same|main|root|current|whole|git|github)\s)[\w@/.-]+\s+(?:repo|repository|source\s+tree|codebase|fork)\b)|^\s+on\s+(?:the\s+)?branch\b|^\s+there\b(?!\s+(?:are|is\s+(?:an?|no|one)|was|were)\b)/i;
+// Words after a file of another project: "`x` in your app", "`x` in the backend repository". Also
+// of another version: "`x` in pull request 12", "`x`, not on main yet", "`x`, `<full name of a commit>`".
+const ELSEWHERE = /^(?:\s+file)?\s+(?:in|inside|from|of)\s+(?:your\b|(?:that|the)\s+installed\b|(?:the\s+)?(?!(?:the|this|our|same|main|root|current|whole|git|github)\s)[\w@/.-]+\s+(?:repo|repository|source\s+tree|codebase|fork)\b)|^\s+on\s+(?:the\s+)?branch\b|^\s+there\b(?!\s+(?:are|is\s+(?:an?|no|one)|was|were)\b)|^\s+in\s+(?:pull\s+request|PR)\s+#?\d|^[^`.|]{0,40}\bnot\s+(?:yet\s+)?(?:on|merged\s+into)\s+`?(?:main|master)\b|^[^`.|]{0,12}`[\da-f]{40}`/i;
+
+// The folder or the project named after a file: "`x` in `../other`".
+const IN_PLACE = /^(?:\s+file)?\s+(?:in|from|inside)\s+`([^`\s]+)`/i;
+
+// A file as it was at one commit: "at commit `1a2b3c4`, `x`".
+const AT_COMMIT = /\bcommit\s+`[\da-f]{7,40}`(?:,|\s+is)?\s+$/i;
 
 // Words before a file of the reader's project: "in your `x`", "your plugin's `x`", "e.g. `x`", or of
 // the original project: "upstream's `x`". Also the examples of a pattern: "`*.js` matches `x`".
@@ -306,6 +316,11 @@ const SUCH_AS = /\be\.g\.,?\s+$/i;
 
 // Words before a command that must not be run, or before a list of them.
 const NOT_TO_RUN = /\b(?:must\s+not|do\s+not|don['’]t|never)\s+(?:run|use)\b[^.;:`]*(?:`[^`]*`(?:,|,?\s+(?:or|and))\s+)*$/i;
+
+// The result of a command that was run at another time: "| `npm run lint` | Passed |", "`npm test`: PASS"
+// or "Passed: `npm run lint`". Not "`npm test` must pass".
+const HAS_PASSED = /^\s*(?:(?:[|:]|[-–—]+|→)\s*[*✅]*\s*pass(?:ed)?|passed)\b/i;
+const PASSED = /(?:^|[-*+.|])\s*\**passed\**:\**\s+$/i;
 
 // Links to `#name` that lead nowhere on purpose: around an image, or with a title, as in the
 // lists of contributors.

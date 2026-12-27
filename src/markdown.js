@@ -138,7 +138,8 @@ export function extract(text) {
       const after = content.slice(end, end + 120).replace(REST_OF_LIST, '').replace(/<\/td>\s*<td\b[^<>]*>/i, '|');
       const isMissing = MISSING_BEFORE.test(before) || MISSING_AFTER.test(after)
         || TO_DELETE.test(content.slice(0, start)) || (nearby.endsWith('~~') && after.startsWith('~~')) || /<(?:del|s|strike)>$/i.test(nearby);
-      if (!isMissing && !/^\s+there\b/.test(after) && !NOT_TO_RUN.test(nearby) && !SUCH_AS.test(nearby)) items.push(...findCommands(code, newBlock(), line, mentions, `${nearby} ${after}`, section));
+      if (!isMissing && !/^\s+there\b/.test(after) && !NOT_TO_RUN.test(nearby) && !SUCH_AS.test(nearby)
+        && !HAS_PASSED.test(content.slice(end, end + 40)) && !PASSED.test(nearby)) items.push(...findCommands(code, newBlock(), line, mentions, `${nearby} ${after}`, section));
       const path = code.replace(LINE_NUMBERS, '');
       if (looksLikePath(path)) {
         if (isMissing || TO_CREATE.test(nearby) || (TO_CREATE.test(before) && !ADD.test(before)) || WRITTEN.test(before) || WRITTEN.test(nearby) || MADE_LATER.test(after) || PLANNED.test(after)
@@ -306,6 +307,11 @@ const SUCH_AS = /\be\.g\.,?\s+$/i;
 
 // Words before a command that must not be run, or before a list of them.
 const NOT_TO_RUN = /\b(?:must\s+not|do\s+not|don['’]t|never)\s+(?:run|use)\b[^.;:`]*(?:`[^`]*`(?:,|,?\s+(?:or|and))\s+)*$/i;
+
+// The result of a command that was run at another time: "| `npm run lint` | Passed |", "`npm test`: PASS"
+// or "Passed: `npm run lint`". Not "`npm test` must pass".
+const HAS_PASSED = /^\s*(?:(?:[|:]|[-–—]+|→)\s*[*✅]*\s*pass(?:ed)?|passed)\b/i;
+const PASSED = /(?:^|[-*+.|])\s*\**passed\**:\**\s+$/i;
 
 // Links to `#name` that lead nowhere on purpose: around an image, or with a title, as in the
 // lists of contributors.

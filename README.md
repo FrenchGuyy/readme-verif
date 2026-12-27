@@ -101,7 +101,7 @@ If your project is not at the root of the repository, add `working-directory` wi
 
 It does not check web addresses, npm's short forms (`npm test`, `npm start`), other tools such as bun, commands aimed at another folder with an option (such as `--workspace` or `--filter`, but `npm --prefix` is checked), generated folders, or files that Git ignores or keeps in a submodule. There is one exception: a link to an ignored Markdown file is reported in a README, because this link does not work on GitHub.
 
-It also leaves out files that the text itself says are missing ("`old.js` was removed") or made by a program ("it writes `data.json`"), and commands that it says not to run. It only recognizes these sentences in English.
+It also leaves out files that the text itself says are missing ("`old.js` was removed") or made by a program ("it writes `data.json`"), and commands that it says not to run, or whose result it gives ("`npm run lint`: passed"). It only recognizes these sentences in English.
 
 In plans, decisions, reports, release notes and dated notes, such as `docs/plans/`, `docs/reports/`, `ROADMAP.md` or `2026-02-14-notes.md`, it only checks links. These documents describe the project at another time.
 

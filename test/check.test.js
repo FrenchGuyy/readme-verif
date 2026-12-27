@@ -95,6 +95,31 @@ test('reports the letter case of the folder of npm --prefix', () => {
   assert.deepEqual(messages(block('npm --prefix Client run web'), 'README.md', { '.gitignore': 'Client/' }), []);
 });
 
+test('only a command that makes the folder hides its letter case', () => {
+  const problems = (first) => linesOf(block(first, 'npm --prefix Client run web'));
+  assert.deepEqual(problems('npx --prefix Client playwright install'), [3]);
+  assert.deepEqual(problems('npx pnpm --dir Client install'), [3]);
+  assert.deepEqual(problems('git clone https://x.y/a/ClientTools'), [3]);
+  assert.deepEqual(problems('git clone https://x.y/a/Client.git'), []);
+  assert.deepEqual(problems('mkdir -p apps "Client"'), []);
+  assert.deepEqual(problems('npx create-react-app Client'), []);
+});
+
+test('skips a script name in capital letters, which is to be replaced', () => {
+  assert.deepEqual(linesOf(block('npm --prefix client run NAME', 'npm run YOUR_SCRIPT', 'npm run Name')), [4]);
+});
+
+test('npm --prefix . is about the folder where the reader is', () => {
+  assert.deepEqual(linesOf('Run it from client as `npm run web --prefix .`.'), []);
+  assert.deepEqual(linesOf(block('cd client', 'npm --prefix ./ run web', 'npm --prefix . run missing')), [4]);
+  assert.deepEqual(linesOf(block('npm --prefix . run missing')), [2]);
+});
+
+test('skips the result of a command that was run at another time', () => {
+  assert.deepEqual(linesOf('| `npm run no` | Passed |\n- `npm run no`: ✅ PASS, exit 0\n- `npm run no` passed.\n- Passed: `npm run no`\n| `npm run no` | **PASS** (0) |'), []);
+  assert.deepEqual(linesOf('`npm run no` must pass.\n`npm run no` | Passes the options\nMake sure `npm run no` passes.\n| `npm run no` | Failed |\nThe options passed to `npm run no`'), [1, 2, 3, 4, 5]);
+});
+
 test('skips npm --prefix when the folder or the script is not certain', () => {
   assert.deepEqual(linesOf(block('npm --prefix app run x', 'npm --prefix docs run x', 'npm --prefix ../client run x', 'npm --prefix <folder> run x', 'npm --prefix $DIR run x', 'npm run x --prefix')), []);
   assert.deepEqual(linesOf(block('npm --prefix client run x --if-present', 'npm --prefix client test', 'npm --prefix client install', 'npm --prefix client run x -w y')), []);
@@ -600,7 +625,7 @@ test('plans, decisions and dated notes only have their links checked', () => {
 });
 
 test('the reports and the notes of coding assistants only have their links checked', () => {
-  const text = '- Passed: `npm --prefix client run lint`\n[a](no.md)\n`npm run no`';
+  const text = '- Ran `npm --prefix client run lint`\n[a](no.md)\n`npm run no`';
   for (const document of ['reports/a.md', 'docs/reports/ui/a.md', 'docs/v2/reports/a.md', '.planning/phases/a.md', '.superpowers/sdd/a.md']) {
     assert.deepEqual(linesIn(document, text), [2], document);
   }

@@ -51,7 +51,10 @@ function parseScript(program, allWords) {
   if (name.includes('://')) return null;
   // Any other character means a placeholder, such as <script>.
   if (!/^[\w:.@\/-]+$/.test(name)) return null;
-  if (directory === undefined) return { program, short, name };
+  // So do capital letters, such as NAME or YOUR_SCRIPT.
+  if (/^[A-Z][A-Z_-]*$/.test(name)) return null;
+  // `--prefix .` is the folder where the reader is, as without this option.
+  if (directory === undefined || /^\.\/*$/.test(directory)) return { program, short, name };
   // The same goes for the folder, such as <folder> or $DIR.
   return /^[\w.@\/-]+$/.test(directory) ? { program, short, name, directory } : null;
 }
@@ -158,8 +161,10 @@ function isUnsure(folder, project) {
     || folder.split('/').some((part) => GENERATED_FOLDERS.includes(part));
 }
 
-// Commands that make a folder, whose name the reader may choose.
+// Commands that make a folder, whose name the reader may choose. `npx` runs any program, so
+// the folder must be one of its words, and not the value of `--prefix`.
 const MAKES_FOLDER = /\b(?:git\s+clone|mkdir|degit|npx|bunx|(?:npm|yarn|pnpm|bun)\s+(?:create|init|dlx)|(?:ng|nest|vue)\s+(?:new|create))\s[^\n`]*/g;
+const FOLDER_OPTION = /\s(?:--(?:prefix|dir|cwd)|-C)[\s=]+\S+/g;
 
 /** Reports `npm --prefix apps/Web` when only apps/web exists: it fails on Linux. */
 function checkCase({ directory, text }, places, project) {
@@ -181,7 +186,8 @@ function checkCase({ directory, text }, places, project) {
   const wrong = written.filter((part, i) => part !== hint.split('/')[i]);
   // APP may stand for a name to choose.
   if (!wrong.length || wrong.some((part) => !/[a-z]/.test(part))) return null;
-  const made = (text.match(MAKES_FOLDER) ?? []).join('\n');
+  const made = (text.match(MAKES_FOLDER) ?? []).join('\n').replace(FOLDER_OPTION, ' ')
+    .split(/[\s/"'&|;(){},]+/).map((word) => word.replace(/\.git$/, ''));
   if (wrong.some((part) => made.includes(part))) return null;
   return `folder "${directory}" not found (did you mean "${hint}"?)`;
 }

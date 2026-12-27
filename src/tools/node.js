@@ -123,7 +123,8 @@ export function check(item, folder, project) {
 
 /**
  * Checks `npm --prefix site run x`. Here npm only reads site/package.json, without walking up.
- * An unknown folder may belong to the reader's project, so it is not reported.
+ * An unknown folder may belong to the reader's project, so it is only reported when its name
+ * differs from a real one by letter case.
  */
 function checkPrefix(item, folder, project) {
   const { name, directory } = item;
@@ -132,14 +133,13 @@ function checkPrefix(item, folder, project) {
   // The command may start from the folder of the document, from the root, or from a folder
   // that the text names.
   const starts = [current, folder, ...mentionedFolders(item, folder, project)];
-  const targets = [...new Set(starts.flatMap((start) => placesOf(directory, start)))]
-    .filter((target) => target !== null && project.type(resolve(target, 'package.json')) === 'file');
-  if (!targets.length) return null;
+  const places = [...new Set(starts.flatMap((start) => placesOf(directory, start)))].filter((place) => place !== null);
+  const targets = places.filter((place) => project.type(resolve(place, 'package.json')) === 'file');
+  if (!targets.length) return checkCase(item, places, project);
 
   let available;
   for (const target of targets) {
-    if (isTemplate(target) || inSubmodule(target, project) || (target && isIgnored(target, project))
-      || target.split('/').some((part) => GENERATED_FOLDERS.includes(part))) return null;
+    if (isUnsure(target, project)) return null;
     let scripts;
     try {
       scripts = readManifest(resolve(target, 'package.json'), project).scripts ?? {};
@@ -150,6 +150,59 @@ function checkPrefix(item, folder, project) {
     available ??= Object.keys(scripts);
   }
   return `command "npm --prefix ${directory} run ${name}" does not exist (available: ${listNames(available)})`;
+}
+
+/** Tells if the package.json of a folder may be missing, or different, for the reader. */
+function isUnsure(folder, project) {
+  return isTemplate(folder) || inSubmodule(folder, project) || (folder !== '' && isIgnored(folder, project))
+    || folder.split('/').some((part) => GENERATED_FOLDERS.includes(part));
+}
+
+// Commands that make a folder, whose name the reader may choose.
+const MAKES_FOLDER = /\b(?:git\s+clone|mkdir|degit|npx|bunx|(?:npm|yarn|pnpm|bun)\s+(?:create|init|dlx)|(?:ng|nest|vue)\s+(?:new|create))\s[^\n`]*/g;
+
+/** Reports `npm --prefix apps/Web` when only apps/web exists: it fails on Linux. */
+function checkCase({ directory, text }, places, project) {
+  if (places.some((place) => project.type(place))) return null;
+  const written = directory.replace(/\/+$/, '').split('/');
+  const hints = new Set();
+  for (const place of places) {
+    const real = findOtherCase(place, project);
+    if (!real || project.type(resolve(real, 'package.json')) !== 'file') continue;
+    if (isUnsure(place, project) || isUnsure(real, project)) return null;
+    // Only the names change, not what comes before: `../Web` leads to `../web`.
+    const names = real.split('/').slice(-written.length);
+    const start = written.length - names.length;
+    hints.add(written.map((part, i) => (names[i - start]?.toLowerCase() === part.toLowerCase() ? names[i - start] : part)).join('/'));
+  }
+  if (hints.size !== 1) return null;
+  const [hint] = hints;
+
+  const wrong = written.filter((part, i) => part !== hint.split('/')[i]);
+  // APP may stand for a name to choose.
+  if (!wrong.length || wrong.some((part) => !/[a-z]/.test(part))) return null;
+  const made = (text.match(MAKES_FOLDER) ?? []).join('\n');
+  if (wrong.some((part) => made.includes(part))) return null;
+  return `folder "${directory}" not found (did you mean "${hint}"?)`;
+}
+
+/** Finds the only folder whose path is the same except for letter case, or returns null. */
+function findOtherCase(path, project) {
+  let current = '';
+  for (const part of path.split('/')) {
+    const exact = resolve(current, part);
+    if (project.type(exact) === 'folder') {
+      current = exact;
+      continue;
+    }
+    const close = project.list(current)
+      .filter((name) => name.toLowerCase() === part.toLowerCase())
+      .map((name) => resolve(current, name))
+      .filter((folder) => project.type(folder) === 'folder');
+    if (close.length !== 1) return null;
+    [current] = close;
+  }
+  return current;
 }
 
 /** Tells if npm can run this name with the scripts of a folder. */

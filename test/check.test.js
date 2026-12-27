@@ -69,6 +69,32 @@ test('finds where the folder of npm --prefix starts', () => {
   assert.deepEqual(guide(block('npm --prefix client run web', 'npm --prefix ../client run web', 'npm --prefix ../client run missing')), [4]);
 });
 
+test('reports the letter case of the folder of npm --prefix', () => {
+  const files = { 'apps/web/package.json': '{"scripts":{"build":"x"}}' };
+  const messages = (text, document = 'README.md', more = {}) =>
+    check(document, project({ ...base, ...files, ...more, [document]: text })).map((p) => p.message);
+  const expected = 'folder "apps/Web" not found (did you mean "apps/web"?)';
+  assert.deepEqual(messages(block('npm --prefix apps/Web run build')), [expected]);
+  assert.deepEqual(messages('Run `npm run build --prefix=apps/Web`.'), [expected]);
+  assert.deepEqual(messages(block('npm --prefix ./Apps/web/ run build')), ['folder "./Apps/web/" not found (did you mean "./apps/web"?)']);
+  assert.deepEqual(messages(block('npm --prefix ../Client run web'), 'docs/guide.md'), ['folder "../Client" not found (did you mean "../client"?)']);
+  assert.deepEqual(messages(block('cd apps', 'npm --prefix Web run build')), ['folder "Web" not found (did you mean "web"?)']);
+
+  // Another folder with this name does not matter without a package.json, or when it is written the same way.
+  assert.deepEqual(messages(block('npm --prefix Web run build'), 'apps/README.md', { 'web/a.js': '' }), ['folder "Web" not found (did you mean "web"?)']);
+  assert.deepEqual(messages(block('npm --prefix Web run build'), 'apps/README.md', { 'web/package.json': '{}' }), ['folder "Web" not found (did you mean "web"?)']);
+
+  // Any other folder may belong to the reader's project.
+  assert.deepEqual(messages(block('npm --prefix apps/website run build', 'npm --prefix Docs run build', 'npm --prefix CLIENT run web')), []);
+  // Both exist, or it is not clear which one is meant.
+  assert.deepEqual(messages(block('npm --prefix apps/Web run build'), 'README.md', { 'apps/Web/a.js': '' }), []);
+  assert.deepEqual(messages(block('npm --prefix apps/Web run build'), 'README.md', { 'apps/WEB/package.json': '{}' }), []);
+  // The reader makes this folder, or Git ignores it.
+  assert.deepEqual(messages(block('git clone https://x.y/a/Client', 'npm --prefix Client run web')), []);
+  assert.deepEqual(messages(block('npm create vite@latest Client', 'npm --prefix Client run dev')), []);
+  assert.deepEqual(messages(block('npm --prefix Client run web'), 'README.md', { '.gitignore': 'Client/' }), []);
+});
+
 test('skips npm --prefix when the folder or the script is not certain', () => {
   assert.deepEqual(linesOf(block('npm --prefix app run x', 'npm --prefix docs run x', 'npm --prefix ../client run x', 'npm --prefix <folder> run x', 'npm --prefix $DIR run x', 'npm run x --prefix')), []);
   assert.deepEqual(linesOf(block('npm --prefix client run x --if-present', 'npm --prefix client test', 'npm --prefix client install', 'npm --prefix client run x -w y')), []);

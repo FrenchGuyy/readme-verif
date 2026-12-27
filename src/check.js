@@ -86,7 +86,7 @@ export function check(document, project, { ignore = [] } = {}) {
     if (item.type === 'link' && item.path === openApiReadme) continue;
     if (item.type === 'command' && !FOR_PROJECT.test(document) && ((SKILL_NOTES.test(document) && USUAL_SCRIPT.test(item.name)) || addsScript(text, item.name))) continue;
     if (item.type === 'code' && FOR_ASSISTANTS.test(item.path) && !FOR_PROJECT.test(document)) continue;
-    const message = item.type === 'command' ? checkCommand(item, folder, project)
+    const message = item.type === 'command' ? checkCommand({ ...item, text }, folder, project)
       : item.type === 'heading' ? checkHeading(item, document, folder, project)
       : checkPath({ ...item, isPage: PAGE.test(text) }, document, folder, project);
     if (message) problems.set(`${item.line} ${message}`, { line: item.line, message });

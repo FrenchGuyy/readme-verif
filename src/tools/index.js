@@ -6,7 +6,8 @@
 //   check(command, folder, project)  returns a message if the command does not exist,
 //                                    or null if it exists or if there is any doubt
 //
-// A command also carries `cds`, the `cd` commands that come before it.
+// A command also carries `cds`, the `cd` commands that come before it, and `text`, the
+// whole document.
 import * as make from './make.js';
 import * as node from './node.js';
 

@@ -93,7 +93,7 @@ If your project is not at the root of the repository, add `working-directory` wi
 
 ## What it checks
 
-- **JavaScript commands**: `npm run`, `pnpm run` and `yarn run`, in shell blocks and in backticks, or in `<pre>` and `<code>`, compared with the nearest `package.json` and the one at the root. With `npm --prefix site run build`, the `package.json` of `site` is used, and nothing is reported if it does not exist.
+- **JavaScript commands**: `npm run`, `pnpm run` and `yarn run`, in shell blocks and in backticks, or in `<pre>` and `<code>`, compared with the nearest `package.json` and the one at the root. With `npm --prefix site run build`, the `package.json` of `site` is used, and nothing is reported if it does not exist, unless only the letter case is wrong (`Site` instead of `site`).
 - **Short forms** with pnpm and yarn, only for common names (`start`, `dev`, `build`, `test`...) or names that contain a colon. Other names may refer to an installed program, so they are not reported.
 - **make targets**, in the same places, compared with the `Makefile`. When a target could come from generated rules or from a file that is not in the repository, nothing is reported.
 - **Files** that links and images point to, and paths in backticks or in `<code>` that start with a folder of the project and end with an extension, even with a line number, such as `src/run.js:12`. Letter case matters, as it does on GitHub. When a missing file seems to have moved, the message suggests its new path, but only if there is one good match. Links to a folder next to the repository, such as `../other-project/README.md`, are reported too, because they do not work on GitHub.

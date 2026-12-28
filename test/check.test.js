@@ -968,3 +968,19 @@ test('skips npm test and npm start when they are about any project', () => {
   assert.equal(count('README.md', 'This project defines no `npm test` script.'), 0);
   assert.deepEqual(messagesIn('README.md', 'Run `npm test`.'), []);
 });
+
+test('skips npm start in the README of a library that the reader installs', () => {
+  const files = { 'package.json': '{"name":"@me/lib","scripts":{"build":"x"}}' };
+  const count = (text, more = {}) => messagesIn('README.md', text, { ...files, ...more }).length;
+  assert.equal(count(block('npm install @me/lib', 'npm start')), 0);
+  assert.equal(count('Run `npm i --save other @me/lib@latest`.\n\nThen run `npm start`.'), 0);
+  assert.equal(count(block('yarn add @me/lib', 'npm start')), 0);
+  // The tests are those of the library.
+  assert.equal(count(block('npm install @me/lib', 'npm test')), 1);
+  // After a clone, the reader is in the library.
+  assert.equal(count(`Run \`npm install @me/lib\`.\n\n${block('git clone https://x.y/lib', 'cd lib', 'npm start')}`), 1);
+  // Another package, a program, or an example with its own scripts.
+  assert.equal(count(block('npm install', 'npm install @me/lib-extra', 'npm start')), 1);
+  assert.equal(count(block('npm install -g @me/lib', 'npm start')), 1);
+  assert.equal(count(block('npm install @me/lib', 'cd site && npm start'), { 'site/package.json': '{"name":"site","scripts":{"dev":"x"}}' }), 1);
+});

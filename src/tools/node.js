@@ -121,6 +121,10 @@ export function check(item, folder, project) {
   // Docs in a subfolder often mention scripts meant to be run from the root.
   if (!cds.length && Object.hasOwn(root.scripts ?? {}, name)) return null;
 
+  // The README of a library tells how to add it to an application, which then starts. But
+  // after `git clone`, the reader is in the library itself.
+  if (noRun && name === 'start' && !cds.some((cd) => cd.cloned) && isInstalled(manifest.name, item.text)) return null;
+
   // Another folder may be the one that starts, or has the tests. A package only means another
   // folder if the text has its name: "start the server with `npm start`".
   const words = new Set(noRun && current ? sentence.toLowerCase().match(/[\w-]+/g) : []);
@@ -189,6 +193,17 @@ function isAnyProject({ name, document, cds, mentions, sentence, around = senten
   const [, , kind] = document.match(ABOUT_PROJECT) ?? [];
   return !kind || [...mentions].some((name) => EXAMPLE_FOLDER.test(name)) || OTHER_TESTS.test(around) || sentence.toLowerCase().includes(`no \`${name}\``) || /(^|\/)create-[^/]+$/.test(folder)
     || (folder !== '' && /readme/i.test(kind) && !cds.length && !project.type(resolve(folder, 'package.json')));
+}
+
+const INSTALL = /\b(?:npm\s+(?:i|install|add)|pnpm\s+(?:i|install|add)|yarn\s+add)\s([^\n`;&|#]*)/g;
+
+/**
+ * Tells if a text installs this package in the project of the reader: `npm install my-library`.
+ * With `-g`, it is a program, and the project of the reader does not change.
+ */
+function isInstalled(name, text) {
+  return typeof name === 'string' && [...text.matchAll(INSTALL)].map((m) => m[1].split(/\s+/))
+    .some((words) => !words.some((word) => /^(?:-g|--global)$/.test(word)) && words.some((word) => word.replace(/(.)@.*$/, '$1') === name));
 }
 
 /** Tells if the package.json of a folder may be missing, or different, for the reader. */

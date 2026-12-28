@@ -139,7 +139,10 @@ export function extract(text) {
       const isMissing = MISSING_BEFORE.test(before) || MISSING_AFTER.test(after)
         || TO_DELETE.test(content.slice(0, start)) || (nearby.endsWith('~~') && after.startsWith('~~')) || /<(?:del|s|strike)>$/i.test(nearby);
       if (!isMissing && !/^\s+there\b/.test(after) && !NOT_TO_RUN.test(nearby) && !SUCH_AS.test(before) && !OTHER_REPO.test(nearby)
-        && !HAS_PASSED.test(content.slice(end, end + 40)) && !PASSED.test(nearby)) items.push(...findCommands(code, newBlock(), line, mentions, `${nearby} ${after}`, section));
+        && !HAS_PASSED.test(content.slice(end, end + 40)) && !PASSED.test(nearby)) {
+        const around = `${nearby} ${content.slice(end, end + 120)}`; // with the rest of a list
+        items.push(...findCommands(code, newBlock(), line, mentions, `${nearby} ${after}`, section).map((command) => ({ ...command, around })));
+      }
       const path = code.replace(LINE_NUMBERS, '');
       if (looksLikePath(path)) {
         if (isMissing || TO_CREATE.test(nearby) || (TO_CREATE.test(before) && !ADD.test(before)) || WRITTEN.test(before) || WRITTEN.test(nearby) || MADE_LATER.test(after) || PLANNED.test(after)
@@ -300,7 +303,7 @@ const EXAMPLE = /\bexamples?\**:\**\s+(?:`[^`]*`[^`]*)*$/i;
 
 // Words around something that the text itself says is missing: "replaces `x`", "there is
 // no `x`", "`x` was removed".
-const MISSING_BEFORE = /(?<![a-z])(?:(?:replace[sd]|replacing|instead\s+of|remov(?:es|ed|ing)|delet(?:es|ed|ing)|renamed|formerly|(?:there\s+(?:is|was)|with)\s+(?:\w+\s+)?\**no|(?:has|have)\s+no|(?<=(?:^|[.(:;])\s*)no|no\s+longer\s+an?y?)\s+(?:the\s+)?|(?:does|do)(?:\s+not|n['’]t)[*_]*\s+(?:include|have|contain)\s+(?:(?:an?|any|the)\s+)?)$/i;
+const MISSING_BEFORE = /(?<![a-z])(?:(?:replace[sd]|replacing|instead\s+of|remov(?:es|ed|ing)|delet(?:es|ed|ing)|renamed|formerly|(?:there\s+(?:is|was)|with)\s+(?:\w+\s+)?\**no|(?:has|have|defines?)\s+no|(?<=(?:^|[.(:;])\s*)no|no\s+longer\s+an?y?)\s+(?:the\s+)?|(?:does|do)(?:\s+not|n['’]t)[*_]*\s+(?:include|have|contain)\s+(?:(?:an?|any|the)\s+)?)$/i;
 const MISSING_AFTER = /^(?:\s+(?:file|script|command|folder))?,?\s+(?:(?:which|that)\s+)?\**(?:(?:is|are|was|were|has\s+been)\s+\**(?:(?:also|now|already)\s+)?(?:gone|removed|deleted|renamed|retired|no[t\s]+(?:longer\s+)?in)|no\s+longer\s+exists?|does\s*n[o'’]t\s+exist)\b|^\s+@\s+`?[\da-f]{7,40}\b|^\s+(?:deleted|removed)[,.;)]|^[^|]*\|\s*(?:deleted|removed)\b/i;
 
 // "- Delete `x`", in a list of steps.

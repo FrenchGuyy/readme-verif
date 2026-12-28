@@ -90,14 +90,15 @@ export function check(document, project, { ignore = [] } = {}) {
   const text = project.read(document);
   const onlyLinks = [OLD_VERSION, OTHER_TIME, REPORT].some((kind) => kind.test(document));
   const addresses = [...new Set([...text.matchAll(FOLDER_OF_MAKEFILE)].map((m) => m[1]))];
+  const isForProject = FOR_PROJECT.test(document);
   const openApiReadme = text.match(OPENAPI_README)?.[1];
   for (const item of extract(text)) {
     if (ignored.has(toName(item.name ?? item.path)) || (onlyLinks && (item.type === 'command' || item.type === 'code'))) continue;
     if (item.type === 'heading' && ignored.has(toName(`${item.path}#${item.anchor}`))) continue;
     if (item.type === 'link' && item.path === openApiReadme) continue;
-    if (item.type === 'command' && !FOR_PROJECT.test(document) && ((SKILL_NOTES.test(document) && USUAL_SCRIPT.test(item.name)) || addsScript(text, item.name))) continue;
-    if (item.type === 'code' && FOR_ASSISTANTS.test(item.path) && !FOR_PROJECT.test(document)) continue;
-    const message = item.type === 'command' ? checkCommand({ ...item, text, addresses, isGuide: !isReadme(document) && !FOR_PROJECT.test(document) }, folder, project)
+    if (item.type === 'command' && !isForProject && ((SKILL_NOTES.test(document) && USUAL_SCRIPT.test(item.name)) || addsScript(text, item.name))) continue;
+    if (item.type === 'code' && FOR_ASSISTANTS.test(item.path) && !isForProject) continue;
+    const message = item.type === 'command' ? checkCommand({ ...item, text, addresses, document, isGuide: !isReadme(document) && !isForProject }, folder, project)
       : item.type === 'heading' ? checkHeading(item, document, folder, project)
       : checkPath({ ...item, isPage: PAGE.test(text) }, document, folder, project);
     if (message) problems.set(`${item.line} ${message}`, { line: item.line, message });
@@ -123,7 +124,7 @@ function checkCommand(item, folder, project) {
   // not know, so the command must be wrong everywhere.
   const places = [item.cds, item.newCds ?? item.cds].flatMap((cds) => [{ cds }, { cds, home: folder }]);
   if (isOtherProject(item.sentence.match(/\b(?:in|from|inside)\s+`(\.\.\/[^`\s]+)`/i)?.[1], folder, project)) return null;
-  return places.every((place) => checkWith({ ...item, ...place }, folder, project)) ? message : null;
+  return places.every((place) => checkWith({ ...item, ...place, isSecondLook: true }, folder, project)) ? message : null;
 }
 
 /** Tells if a part of a path is an example name, which is not the name of a folder of the project. */

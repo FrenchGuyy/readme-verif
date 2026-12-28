@@ -122,7 +122,7 @@ test('skips the result of a command that was run at another time', () => {
 
 test('skips npm --prefix when the folder or the script is not certain', () => {
   assert.deepEqual(linesOf(block('npm --prefix app run x', 'npm --prefix docs run x', 'npm --prefix ../client run x', 'npm --prefix <folder> run x', 'npm --prefix $DIR run x', 'npm run x --prefix')), []);
-  assert.deepEqual(linesOf(block('npm --prefix client run x --if-present', 'npm --prefix client test', 'npm --prefix client install', 'npm --prefix client run x -w y')), []);
+  assert.deepEqual(linesOf(block('npm --prefix client run x --if-present', 'npm --prefix client install', 'npm --prefix client run x -w y')), []);
   assert.deepEqual(linesOf(block('npm --prefix client run start'), {}, { 'client/server.js': '' }), []);
   const other = '{"scripts":{"y":"x"}}';
   assert.deepEqual(linesOf(block('npm --prefix dist run x', 'npm --prefix my-template run x', 'npm --prefix broken run x'), {}, { 'broken/package.json': '{{ name }}', 'dist/package.json': other, 'my-template/package.json': other }), []);
@@ -934,4 +934,37 @@ test('skips the pages that the site of an Elixir project makes', () => {
 test('checks only the links of a numbered design note', () => {
   assert.deepEqual(linesIn('.claude/designs/mut-115-passkeys.md', '`npm run no` `src/no.js`\n[a](no.md)'), [2]);
   assert.deepEqual(linesIn('docs/designs/colors.md', '`npm run no` `src/no.js`'), [1, 1]);
+});
+
+test('checks npm test and npm start, which need no "run"', () => {
+  const files = { 'package.json': '{"scripts":{"build":"x"}}' };
+  assert.deepEqual(messagesIn('README.md', block('npm test', 'npm start -- --port 1', 'npm install', 'npm t'), files), [
+    'command "npm test" does not exist (available: build)',
+    'command "npm start" does not exist (available: build)',
+  ]);
+  assert.deepEqual(messagesIn('CONTRIBUTING.md', 'Run `npm test`.', files).length, 1);
+  assert.deepEqual(messagesIn('docs/contributing.md', 'Run `npm test`.', files).length, 1);
+  assert.deepEqual(messagesIn('README.md', block('npm --prefix app test'), { ...files, 'app/package.json': '{"scripts":{"dev":"x"}}' }), ['command "npm --prefix app test" does not exist (available: dev)']);
+  assert.deepEqual(messagesIn('README.zh-CN.md', block('npm test'), files).length, 1);
+  assert.deepEqual(messagesIn('README.md', block('cd site', '', 'npm test'), { 'site/package.json': '{"scripts":{"dev":"x"}}' }).length, 1);
+  assert.deepEqual(messagesIn('README.md', block('npm test', 'npm start'), { 'package.json': '{"scripts":{"test":"x"}}', 'server.js': '' }), []);
+});
+
+test('skips npm test and npm start when they are about any project', () => {
+  const files = { 'package.json': '{"scripts":{"build":"x"}}' };
+  const count = (document, text, more = {}) => messagesIn(document, text, { ...files, ...more }).length;
+  assert.equal(count('docs/guide.md', 'Run `npm test`.'), 0);
+  assert.equal(count('building-blocks.md', 'Run `npm test`.'), 0);
+  assert.equal(count('README.md', 'The backend starts with `npm start`.', { 'backend/package.json': '{"scripts":{"start":"x"}}' }), 0);
+  const app = { 'app/package.json': files['package.json'], 'server/package.json': '{"scripts":{"start":"x"}}' };
+  assert.equal(count('app/README.md', 'Start the server with `npm start`.', app), 0);
+  assert.equal(count('app/README.md', 'Start the app with `npm start`.', app), 1);
+  assert.equal(count('examples/README.md', 'Run `npm start`.'), 0);
+  assert.equal(count('packages/create-app/README.md', 'Run `npm start`.', { 'packages/create-app/package.json': '{"scripts":{"build":"x"}}' }), 0);
+  assert.equal(count('README.md', 'Run your tests (`npm test`, `cargo test`).'), 0);
+  assert.equal(count('README.md', block('sandbox run -- npm test')), 0);
+  assert.equal(count('README.md', 'Go to `path/to/app/examples/web`, then run `npm start`.'), 0);
+  assert.equal(count('README.md', 'No `start` script: hosts that run `npm start` fail.'), 0);
+  assert.equal(count('README.md', 'This project defines no `npm test` script.'), 0);
+  assert.deepEqual(messagesIn('README.md', 'Run `npm test`.'), []);
 });

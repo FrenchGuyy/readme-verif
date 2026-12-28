@@ -82,6 +82,58 @@ export function check(item, folder, project) {
 // Stands for a part of a name that cannot be worked out, such as $(shell ...).
 const UNKNOWN = '\0';
 
+// Two uses of $(eval ...) that add no target to run: `$(eval A := b)`, and `$(eval $(ARGS):;@:)`,
+// which makes make ignore the words that follow the first target.
+const SETS_VARIABLE = /\$[({]eval\s+(?:export\s+|override\s+)*[\w$(){}.-]+\s*(?:[:?+]|::)?=/g;
+const IGNORES_WORDS = /\$[({]eval\s+\$[({]\w+[)}]\s*:\s*;\s*@?:\s*[)}]/g;
+
+/** Works out the functions of make that only change words. Returns undefined for the others. */
+function callFunction(text, variables) {
+  const words = (list) => list.split(/\s+/).filter(Boolean);
+  const replace = (from, to, list) => {
+    const [start, end] = from.includes('%') ? from.split('%') : [null, from];
+    return words(list).map((word) => {
+      if (start === null) return word === from ? to : word;
+      // Any part of an unknown word may match.
+      if (word.includes(UNKNOWN)) return to.includes('%') ? to.replace('%', UNKNOWN) : UNKNOWN;
+      if (word.length < start.length + end.length || !word.startsWith(start) || !word.endsWith(end)) return word;
+      return to.replace('%', () => word.slice(start.length, word.length - end.length));
+    }).join(' ');
+  };
+  // $(SOURCES:.c=.o) or $(NAMES:%=build-%)
+  const change = text.match(/^\s*([\w.-]+):([^=]*)=(.*)$/);
+  if (change) {
+    const [, name, from, to] = change;
+    const isPattern = from.includes('%');
+    // Its value may hold other variables, which come first.
+    return `$(patsubst ${isPattern ? from : `%${from}`},${isPattern ? to : `%${to}`},${variables.get(name) ?? UNKNOWN})`;
+  }
+  const [, name, rest] = text.match(/^\s*(addprefix|addsuffix|patsubst|sort|strip)\s+(.*)$/) ?? [];
+  if (!name) return undefined;
+  if (name === 'sort' || name === 'strip') return words(rest).join(' ');
+  const [first, second, ...others] = rest.split(',');
+  if (second === undefined) return undefined;
+  if (name === 'addprefix') return words([second, ...others].join(',')).map((word) => first.trim() + word).join(' ');
+  if (name === 'addsuffix') return words([second, ...others].join(',')).map((word) => word + first.trim()).join(' ');
+  return others.length ? replace(first.trim(), second.trim(), others.join(',')) : undefined;
+}
+
+/**
+ * Names the files of an `include` line. `$(wildcard make/*.mk)` or `make/*.mk` stand for the files
+ * that exist. When there are none, the reader may have to add them, so the name stays as it is.
+ */
+function findIncluded(text, expand, folder, project) {
+  const names = expand(text.replace(/\$[({]wildcard\s+((?:[^(){}]|\$[({]\w+[)}])*)[)}]/g, '$1')).split(/\s+/).filter(Boolean);
+  return names.flatMap((name) => {
+    const [, start, before, after] = name.match(/^((?:[^\0*?[\]]*\/)?)([^\0*?[\]/]*)\*([^\0*?[\]/]*)$/) ?? [];
+    const place = start === undefined ? null : resolve(folder, start);
+    if (place === null) return [name];
+    const files = project.list(place)
+      .filter((file) => file.length >= before.length + after.length && file.startsWith(before) && file.endsWith(after));
+    return files.length ? files.map((file) => start + file) : [name];
+  });
+}
+
 const known = new WeakMap(); // project => { folder: Makefile }
 
 function readMakefile(folder, project) {
@@ -108,11 +160,12 @@ function parseMakefile(folder, project) {
   let unsure = AUTOTOOLS.some((name) => project.type(resolve(folder, name)));
   let readsGoals = false;
 
+  const valueOf = (text) => variables.get(text.trim()) ?? callFunction(text, variables) ?? UNKNOWN;
   const expand = (text) => {
     let result = text.replaceAll('$$', UNKNOWN);
     // Replace the innermost variables first. The limit stops variables that use themselves.
     for (let i = 0; i < 50 && /\$[({]/.test(result); i++) {
-      result = result.replace(/\$\(([^()$]*)\)|\$\{([^{}$]*)\}/g, (_, a, b) => variables.get((a ?? b).trim()) ?? UNKNOWN);
+      result = result.replace(/\$\(([^()$]*)\)|\$\{([^{}$]*)\}/g, (_, a, b) => valueOf(a ?? b));
       if (result.length > 100_000) return UNKNOWN;
     }
     return result.replace(/\$[({].*/g, UNKNOWN).replace(/\$./g, UNKNOWN);
@@ -123,11 +176,17 @@ function parseMakefile(folder, project) {
     seen.add(path);
     const text = project.read(path).replace(/\\\r?\n[ \t]*/g, ' ');
     // $(eval ...) can create targets, except inside a recipe.
-    if (/^(?!\t).*\$[({]eval\b|^\.RECIPEPREFIX/m.test(text)) unsure = true;
+    const evals = text.split(/\r?\n/).filter((line) => !line.startsWith('\t')).join('\n')
+      .replace(SETS_VARIABLE, '').replace(IGNORES_WORDS, () => {
+        readsGoals = true;
+        return '';
+      });
+    if (/\$[({]eval\b|^\.RECIPEPREFIX/m.test(evals)) unsure = true;
     if (text.includes('MAKECMDGOALS')) readsGoals = true;
 
     let inDefine = false;
-    for (const raw of text.split(/\r?\n/)) {
+    const lines = text.split(/\r?\n/);
+    for (const [index, raw] of lines.entries()) {
       if (inDefine) {
         if (/^\s*endef\b/.test(raw)) inDefine = false;
         continue;
@@ -151,10 +210,12 @@ function parseMakefile(folder, project) {
 
       const include = line.match(/^(-include|sinclude|include)\s+(.*)$/);
       if (include) {
-        for (const name of expand(include[2]).split(/\s+/).filter(Boolean)) {
+        for (const name of findIncluded(include[2], expand, folder, project)) {
           const included = resolve(folder, name);
-          if (/[\0*?[]/.test(name) || included === null) unsure = true;
-          else if (project.type(included) === 'file') read(included);
+          if (included !== null && project.type(included) === 'file') read(included);
+          // Settings such as .env, and the lists of files that a compiler writes, have no target to run.
+          else if (/(^|[/.])env$|\.d$/.test(name)) continue;
+          else if (/[\0*?[]/.test(name) || included === null) unsure = true;
           // `-include` allows missing files, but `include` means it gets generated.
           else if (include[1] === 'include') unsure = true;
         }
@@ -164,8 +225,12 @@ function parseMakefile(folder, project) {
       const rule = expand(line);
       const colon = rule.indexOf(':');
       if (colon < 1 || /^:{1,3}=/.test(rule.slice(colon, colon + 4))) continue;
-      const names = rule.slice(0, colon).split(/\s+/).filter((name) => name && name !== '&');
-      if (names.includes('.DEFAULT')) unsure = true;
+      let names = rule.slice(0, colon).split(/\s+/).filter((name) => name && name !== '&');
+      // In `$(OBJECTS): build/%.o: src/%.c`, every target looks like build/%.o.
+      const pattern = rule.slice(colon + 1).match(/^\s*([^\s:;=|]*%[^\s:;=|]*)\s*:(?!=)/)?.[1];
+      if (pattern) names = names.map((name) => (name === UNKNOWN ? pattern : name));
+      // Without a recipe, .DEFAULT does nothing.
+      if (names.includes('.DEFAULT') && (rule.includes(';') || lines[index + 1]?.startsWith('\t'))) unsure = true;
       if (names.includes('.PHONY')) names.push(...rule.slice(colon + 1).split(/\s+/).filter(Boolean));
       for (const name of names) targets.add(name);
     }

@@ -2,7 +2,7 @@
 import { inSubmodule, isIgnored } from './git.js';
 import { findAnchors } from './headings.js';
 import { extract } from './markdown.js';
-import { GENERATED_FOLDERS, isTemplate, resolve, startsElsewhere } from './paths.js';
+import { GENERATED_FOLDERS, FOLDER_OF_MAKEFILE, isTemplate, resolve, startsElsewhere } from './paths.js';
 import { filesByName, pathFrom, suggest } from './suggest.js';
 import { tools } from './tools/index.js';
 
@@ -14,7 +14,7 @@ const PLACEHOLDER = /(^|[^A-Za-z])v?(X\.Y|(?<=v)N|N{3,}|X{3,}|YYYY|MAJOR|MINOR)(
 const EXAMPLE_FILE = /(^|\/)(?:(?:example|you|X)\.|x\.(?!(?:svg|png)$)|my[-_][\w-]+\.(?!md$))\w+$/;
 
 // And stt/myprovider.py, Sources/MyAppKit/a.swift or lib/LANG/a.md, unless this folder exists.
-const SAMPLE = /\/(?:(?:my(?:app|plugin|provider|project|package|component|feature|skill|module|service|tool|extension)(?![a-z])|My(?:App|Plugin|Provider|Project|Package|Component|Feature|Skill|Module|Service|Tool|Extension)(?![a-z]))[^/]*|(?:NAME|APP|TASK|SLUG|ID|LANG|MODULE|PACKAGE|PLUGIN)(?=\/))/;
+const SAMPLE = /\/(?:(?:my(?:app|plugin|provider|project|package|component|feature|skill|module|service|tool|extension)(?![a-z])|My(?:App|Plugin|Provider|Project|Package|Component|Feature|Skill|Module|Service|Tool|Extension)(?![a-z]))[^/]*|(?:NAME|APP|TASK|SLUG|ID|KEY|LANG|MODULE|PACKAGE|PLUGIN)(?=\/))|\/(?:NAME|KEY|ID)\.\w+(?:\.\w+)?$|[-_]N\.\w+$/;
 
 // Files that a compiler makes, which are rarely in the repository.
 const COMPILED = /\.(?:so|dll|dylib|exe|o|a|class|pyc|pdb)$/i;
@@ -33,7 +33,7 @@ const PAGE = /^\uFEFF?---\r?\n(?:.*\r?\n){0,20}?(?:id|title|sidebar\w*):/;
 const OLD_VERSION = /(^|\/)\w*versioned_docs\/version-/;
 
 // Plans, decisions, release notes and dated notes describe the project at another time.
-const OTHER_TIME = /(^|\/)(?:plans?|brainstorms?|proposals?|rfcs?|adrs?|decisions|(?:[\w-]+[-_])?archived?|backlog|completed|done|hand-?offs|openspec|specs\/\d{3,}-[^/]+|tickets|research|investigations?|\.planning|\.superpowers)\/|[-_](?:plan|archive)\.md$|(?:release[-_]?notes|changelog)(?:\/|[^/]*\.md$)|(^|\/)(?:roadmap|plan|backlog|hand-?off)s?(?![a-z])[^/]*\.md$|(^|\/)releases\/(?:.*\/)?v?\d+\.\d[^/]*\.md$|(^|[^\d])20\d\d(?<mark>[-_.]?)[01]\d\k<mark>[0-3]\d(?!\d)/i;
+const OTHER_TIME = /(^|\/)(?:plans?|brainstorms?|proposals?|rfcs?|adrs?|decisions|(?:[\w-]+[-_])?archived?|backlog|completed|done|hand-?offs|openspec|specs\/\d{3,}-[^/]+|tickets|research|investigations?|\.planning|\.superpowers)\/|(^|\/)designs\/[a-z]+-\d+-[^/]+\.md$|[-_](?:plan|archive)\.md$|(?:release[-_]?notes|changelog)(?:\/|[^/]*\.md$)|(^|\/)(?:roadmap|plan|backlog|hand-?off)s?(?![a-z])[^/]*\.md$|(^|\/)releases\/(?:.*\/)?v?\d+\.\d[^/]*\.md$|(^|[^\d])20\d\d(?<mark>[-_.]?)[01]\d\k<mark>[0-3]\d(?!\d)/i;
 
 // So do the reports at the root or in the docs, but not the feature of a program named "reports",
 // nor a README, which says how to make them.
@@ -89,6 +89,7 @@ export function check(document, project, { ignore = [] } = {}) {
 
   const text = project.read(document);
   const onlyLinks = [OLD_VERSION, OTHER_TIME, REPORT].some((kind) => kind.test(document));
+  const addresses = [...new Set([...text.matchAll(FOLDER_OF_MAKEFILE)].map((m) => m[1]))];
   const openApiReadme = text.match(OPENAPI_README)?.[1];
   for (const item of extract(text)) {
     if (ignored.has(toName(item.name ?? item.path)) || (onlyLinks && (item.type === 'command' || item.type === 'code'))) continue;
@@ -96,7 +97,7 @@ export function check(document, project, { ignore = [] } = {}) {
     if (item.type === 'link' && item.path === openApiReadme) continue;
     if (item.type === 'command' && !FOR_PROJECT.test(document) && ((SKILL_NOTES.test(document) && USUAL_SCRIPT.test(item.name)) || addsScript(text, item.name))) continue;
     if (item.type === 'code' && FOR_ASSISTANTS.test(item.path) && !FOR_PROJECT.test(document)) continue;
-    const message = item.type === 'command' ? checkCommand({ ...item, text, isGuide: !isReadme(document) && !FOR_PROJECT.test(document) }, folder, project)
+    const message = item.type === 'command' ? checkCommand({ ...item, text, addresses, isGuide: !isReadme(document) && !FOR_PROJECT.test(document) }, folder, project)
       : item.type === 'heading' ? checkHeading(item, document, folder, project)
       : checkPath({ ...item, isPage: PAGE.test(text) }, document, folder, project);
     if (message) problems.set(`${item.line} ${message}`, { line: item.line, message });
@@ -147,7 +148,7 @@ function checkPath({ type, path, section, isPage, setting, isPrivate, place }, d
   if (PLACEHOLDER.test(path) || GITHUB_PAGE.test(path) || CHANGESET.test(path)) return null;
   // A target without any letter, such as `_`, or a formula, such as `\phi`, is not a path.
   if (type === 'link' && (!/[\p{L}\p{N}]/u.test(path) || /^\\[a-z]/i.test(path) || SITE_SYNTAX.test(path) || isForLanguage(path, folder, project) || isSiteLabel(path, document, folder, project)
-    || isNextPage(path, document, folder, project) || isPageElsewhere(path, document, project)
+    || isNextPage(path, document, folder, project) || isPageElsewhere(path, document, project) || isElixirPage(path, document, folder, project)
     || (isPage && isRoute(path, document, folder, project)))) return null;
   if (type === 'link' && LLMS_FILE.test(path) && !isOnGitHub(document)) return null;
   if (type === 'code' && ((setting && MADE_BY_PROGRAM.test(path)) || COMPILED.test(path) || isOtherProject(place, folder, project))) return null;
@@ -334,6 +335,17 @@ function isSymbol(path, folder, project) {
 function isPageElsewhere(path, document, project) {
   if (isReadme(document) || !/^(?:\.{0,2}\/)+(?:[\w-]+\/)*[a-z\d_-]+\/?$/.test(path)) return false;
   return filesByName(project).has(`${path.match(/([^/]+)\/?$/)[1]}.md`);
+}
+
+/** The site of an Elixir project has a page for each guide and module, such as `Phoenix.Router.html`. */
+function isElixirPage(path, document, folder, project) {
+  return Boolean(folder) && !isReadme(document) && /^[\w.-]+\.html$/.test(path)
+    && [folder, ''].some((start) => {
+      for (let above = start; ; above = resolve(above, '..')) {
+        if (project.type(resolve(above, 'mix.exs'))) return true;
+        if (!above) return false;
+      }
+    });
 }
 
 /** In docs written for each programming language, a link to `setup.md` may lead to setup-js.md. */

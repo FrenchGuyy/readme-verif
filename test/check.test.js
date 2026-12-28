@@ -894,3 +894,44 @@ test('checks links to a generated folder that is in the repository', () => {
   // A copy of the README made with the program.
   assert.deepEqual(linesIn('dist/README.md', '[a](docs/no.md)', files), []);
 });
+
+// Found by training on 284 more projects.
+test('skips a file that the text says may be missing', () => {
+  assert.deepEqual(linesOf('Read `src/a.js` (if present).\nUse `src/b.js` if the repo has one.\nNo `src/c.js` is needed.'), []);
+  assert.deepEqual(linesOf('Read `src/a.js` if you like.\nIs it ready? See `src/b.js`.'), [1, 2]);
+});
+
+test('skips a file of a tag, of an old commit or of another repository', () => {
+  assert.deepEqual(linesOf('The data (`src/a.js`, in the tag `old`).\nIn Git history at `aa81e9b`, `src/b.js`.\nSee [x](https://github.com/me/x) `src/c.js`.'), []);
+  assert.deepEqual(linesOf('See [the page](https://github.com/me/x/issues/2) and `src/c.js`.'), [1]);
+});
+
+test('skips a command of another repository, or one that is only an example', () => {
+  assert.deepEqual(linesOf('They run their own `npm run b`.'), []);
+  assert.deepEqual(linesOf('One command (e.g., `bun test`, `cargo check`, `npm run c`).\nStart the server (usually `npm run d`).'), []);
+  assert.deepEqual(linesOf('Do not continue using old commands such as `npm run dev`, `npm run e`.'), []);
+  assert.deepEqual(linesOf('Run `npm run a` in the tool repo.\nRun `bun test`, `npm run b`.'), [1, 2]);
+});
+
+test('follows a cd inside quotes', () => {
+  const files = { 'apps/api/package.json': '{"scripts":{"api":"x"}}' };
+  assert.deepEqual(linesOf(block('cd apps/api && npx deploy --cmd "cd ../.. && npm run dev"', 'cd apps/api && npm run dev'), {}, files), [3]);
+});
+
+test('skips names in capitals and numbered names that stand for others', () => {
+  assert.deepEqual(linesOf('`src/KEY/jobs.js` `src/KEY.glb.txt` `src/upgrade-N.js`'), []);
+  assert.deepEqual(linesOf('`src/KEYS/jobs.js` `src/plan.js`'), [1, 1]);
+});
+
+test('skips the pages that the site of an Elixir project makes', () => {
+  const files = { 'mix.exs': '' };
+  assert.deepEqual(linesIn('guides/a.md', '[a](Credo.Plugin.html#x) [b](b.html)', files), []);
+  assert.deepEqual(linesIn('guides/a.md', '[a](no.md) [b](../no/b.html)', files), [1, 1]);
+  assert.deepEqual(linesIn('guides/a.md', '[a](Credo.Plugin.html)'), [1]);
+  assert.deepEqual(linesOf('[a](Credo.Plugin.html)', {}, files), [1]);
+});
+
+test('checks only the links of a numbered design note', () => {
+  assert.deepEqual(linesIn('.claude/designs/mut-115-passkeys.md', '`npm run no` `src/no.js`\n[a](no.md)'), [2]);
+  assert.deepEqual(linesIn('docs/designs/colors.md', '`npm run no` `src/no.js`'), [1, 1]);
+});

@@ -57,8 +57,8 @@ export function followCds(folder, { cds, home = '' }, project) {
   return current;
 }
 
-// "Use the Makefile [here](https://github.com/owner/project/tree/main/docs/examples)."
-export const FOLDER_OF_MAKEFILE = /\bmakefile\b[^\n]{0,80}https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/tree\/[\w.-]+\/([\w./-]+)/gi;
+// "Use the Makefile [here](https://github.com/owner/project/tree/main/docs/examples)", or `docs/Makefile`.
+export const FOLDER_OF_MAKEFILE = /\bmakefile\b[^\n]{0,80}https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/tree\/[\w.-]+\/([\w./-]+)|(?<![\w./-])([\w.-]+(?:\/[\w.-]+)*)\/makefile\b/gi;
 
 /**
  * Folders named in the same section as a command: "run `make html` in `docs`". `addresses` holds

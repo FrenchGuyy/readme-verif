@@ -176,3 +176,18 @@ test('make: accepts a target from a folder given by its full address', () => {
   const other = { ...files, 'docs/azure.md': files['docs/azure.md'].replace('the Makefile [here]', '[this]') };
   assert.deepEqual(check('docs/azure.md', project({ ...base, ...other })).map((p) => p.line), [6, 7]);
 });
+
+test('make: accepts a target from a Makefile that the document names', () => {
+  const files = { Makefile: 'all:\n', 'operator/Makefile': 'missing:\n' };
+  const text = `${block('make missing', 'make nope')}\n\n## Settings\n\nThe list is in \`operator/Makefile\`.`;
+  const lines = (doc) => check('docs/a.md', project({ ...base, ...files, 'docs/a.md': doc })).map((p) => p.line);
+  assert.deepEqual(lines(text), [3]);
+  assert.deepEqual(lines(text.replace('operator/Makefile', 'the operator')), [2, 3]);
+});
+
+test('make: a line that starts with a tab is only a recipe after a rule', () => {
+  const files = { 'build/custom.mk': 'missing:\n' };
+  assert.deepEqual(withMakefile('A := 1\nifneq ($(wildcard build/custom.mk),)\n\tinclude build/custom.mk\nendif\nall:\n', files), []);
+  assert.deepEqual(withMakefile('all:\n\techo a\n\n\tinclude build/custom.mk\n', files), [1]);
+  assert.deepEqual(withMakefile('all:\nifdef A\n\tmissing: b\nendif\n', files), [1]);
+});

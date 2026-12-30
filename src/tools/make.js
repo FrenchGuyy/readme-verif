@@ -185,22 +185,25 @@ function parseMakefile(folder, project) {
     if (text.includes('MAKECMDGOALS')) readsGoals = true;
 
     let inDefine = false;
+    let inRule = false; // a line that starts with a tab is only a recipe after a rule
     const lines = text.split(/\r?\n/);
     for (const [index, raw] of lines.entries()) {
       if (inDefine) {
         if (/^\s*endef\b/.test(raw)) inDefine = false;
         continue;
       }
-      if (raw.startsWith('\t')) continue; // a recipe
+      if (raw.startsWith('\t') && inRule) continue;
       const line = raw.replace(/(^|[^\\])#.*$/, '$1').trim();
       if (!line || /^(ifn?eq|ifn?def|else|endif|unexport|vpath)\b/.test(line)) continue;
       if (/^(override\s+|export\s+)*define\b/.test(line)) {
         inDefine = true;
+        inRule = false;
         continue;
       }
 
       const assignment = line.match(/^(?:export\s+|override\s+|private\s+)*([\w.-]+)\s*(\+|\?|!|:{1,3})?=\s*(.*)$/);
       if (assignment) {
+        inRule = false;
         const [, name, operator, value] = assignment;
         if (operator === '!') variables.set(name, UNKNOWN);
         else if (operator === '+' && variables.has(name)) variables.set(name, `${variables.get(name)} ${value}`);
@@ -210,6 +213,7 @@ function parseMakefile(folder, project) {
 
       const include = line.match(/^(-include|sinclude|include)\s+(.*)$/);
       if (include) {
+        inRule = false;
         for (const name of findIncluded(include[2], expand, folder, project)) {
           const included = resolve(folder, name);
           if (included !== null && project.type(included) === 'file') read(included);
@@ -225,6 +229,7 @@ function parseMakefile(folder, project) {
       const rule = expand(line);
       const colon = rule.indexOf(':');
       if (colon < 1 || /^:{1,3}=/.test(rule.slice(colon, colon + 4))) continue;
+      inRule = true;
       let names = rule.slice(0, colon).split(/\s+/).filter((name) => name && name !== '&');
       // In `$(OBJECTS): build/%.o: src/%.c`, every target looks like build/%.o.
       const pattern = rule.slice(colon + 1).match(/^\s*([^\s:;=|]*%[^\s:;=|]*)\s*:(?!=)/)?.[1];

@@ -984,3 +984,71 @@ test('skips npm start in the README of a library that the reader installs', () =
   assert.equal(count(block('npm install -g @me/lib', 'npm start')), 1);
   assert.equal(count(block('npm install @me/lib', 'cd site && npm start'), { 'site/package.json': '{"name":"site","scripts":{"dev":"x"}}' }), 1);
 });
+
+test('skips a command given to another program, in a project without package.json', () => {
+  const only = (text) => check('README.md', project({ 'README.md': text })).map((p) => p.line);
+  assert.deepEqual(only(`It can run \`npm run build\` for you:\n\n${block('$ watchexec -e js,css npm run build')}`), []);
+  assert.deepEqual(only(block('sudo -E npm run build')), [2]);
+  assert.deepEqual(only(block('npm run build')), [2]);
+});
+
+test('skips the files and commands of another project named just before or after', () => {
+  const files = { 'libs/my-lib/a.md': '', 'src/a.js': '' };
+  assert.deepEqual(linesOf("Start vite-task's `src/no.js` or run ovumcy-app's `npm run no`.", {}, files), []);
+  assert.deepEqual(linesOf('The spec is `src/no.js` in mobends-api.', {}, files), []);
+  // A folder of this project, or the name of the project itself.
+  assert.deepEqual(linesOf("See my-lib's `src/no.js`.\n\nOr `src/no.js` in my-lib.", {}, files), [1, 3]);
+  assert.deepEqual(linesOf("# Vite-Task\n\nOpen vite-task's `src/no.js`.", {}, files), [3]);
+  assert.deepEqual(linesOf('Set `src/no.js` in read-only mode.', {}, files), [1]);
+});
+
+test('skips the files of another repository that a table links to', () => {
+  const row = (path) => `| [Plugin](https://github.com/o/r/tree/main/${path}) | \`src/no.js\` | \`npm run no\` |`;
+  assert.deepEqual(linesOf(row('lode-git')), []);
+  assert.deepEqual(linesOf(row('client')), [1, 1]);
+  assert.deepEqual(linesOf(row('lode-git').replaceAll('|', '')), [1, 1]);
+});
+
+test('skips the original files in a document about the code of other projects', () => {
+  const text = '- Mem, https://github.com/o/mem: after `src/core/no.js`.\n- Copied to `src/no.js`, from https://github.com/o/mem.\n- Changed in `src/core/no.js`.';
+  assert.deepEqual(linesIn('NOTICE.md', text, {}), [2, 3]);
+  assert.deepEqual(linesIn('THIRD_PARTY_NOTICES.md', text, {}), [2, 3]);
+  assert.deepEqual(linesIn('CONTRIBUTING.md', text, {}), [1, 2, 3]);
+});
+
+test('skips the files of a commit written before a list', () => {
+  assert.deepEqual(linesOf('Since commit `ca6182f` (`src/no.js`, `src/no2.js`).'), []);
+  assert.deepEqual(linesOf('Since commit 3 (`src/no.js`).'), [1]);
+});
+
+test('skips the files that a list says are deleted', () => {
+  assert.deepEqual(linesOf('Removed in the same pull request: `src/a.js`, `src/b.js`.'), []);
+  assert.deepEqual(linesOf('`src/a.js` + `src/b.js` deleted (superseded).'), []);
+  assert.deepEqual(linesOf('- 删除 `src/a.js`、`src/b.js`。\n- `src/c.js`（仓库已删）\n- `src/d.js`를 삭제했습니다.'), []);
+  assert.deepEqual(linesOf('`src/a.js` is not included.'), []);
+  assert.deepEqual(linesOf('Kept: `src/a.js` + `src/b.js`.\n- 打开 `src/c.js`。'), [1, 1, 2]);
+});
+
+test('skips the files to write or to create, also in Chinese', () => {
+  assert.deepEqual(linesOf('把结果写进 `src/a.js`，存到 `src/b.js`。'), []);
+  assert.deepEqual(linesOf('Add a test in `src/a.js` (create it if it does not exist).'), []);
+  assert.deepEqual(linesOf('Add a test in `src/a.js` (it is short).'), [1]);
+});
+
+test('skips more names to replace, and the example of a kind of file', () => {
+  assert.deepEqual(linesOf('`src/X-Y.md` `src/xx.json` `src/xxx.md` `src/path/name.php` [text](url)'), []);
+  assert.deepEqual(linesOf('`src/x-y.md` `src/boxx.json` `src/name.php`'), [1, 1, 1]);
+  assert.deepEqual(linesOf('A longer path, such as `src/no.js`, helps.\n\nPut it in that folder’s `src/no2.js`.'), []);
+  assert.deepEqual(linesOf('Read the files such as `src/no.js`.'), [1]);
+});
+
+test('skips the commands that a package may not have', () => {
+  const text = (words) => `Use \`npm run dev\`${words}`;
+  assert.deepEqual(linesOf(text(', not `npm run no`.')), []);
+  assert.deepEqual(linesOf(text(' and `npm run no` in the package if it defines those scripts.')), []);
+  assert.deepEqual(linesOf(text(' and `npm run no`, if you want.')), [1]);
+});
+
+test('skips the pages of the site that Rust makes', () => {
+  assert.deepEqual(linesOf('[`Api`]: vulkan/struct.Api.html\n[b]: vulkan/no.html'), [2]);
+});

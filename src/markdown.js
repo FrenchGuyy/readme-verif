@@ -22,6 +22,8 @@ const SHELL_LANGUAGES = new Set([
  * `mentions` is the set of names written as code in the same section of the document,
  * and `section.text` is the text of that section. `section.outputs` lists what its commands make. `sentence` is the text around a command,
  * or just before its block. `setting` tells if a path comes after the name of a setting.
+ * `owner` is the name of the project that a file or a command seems to belong to, and `target`
+ * the path of a link to GitHub in the same line of a table.
  */
 export function extract(text) {
   const items = [];
@@ -126,6 +128,7 @@ export function extract(text) {
     section.text += `${content}\n`;
     // Take inline code out before looking for links.
     const codes = findCodes(content);
+    const target = content.match(GITHUB_TARGET)?.[1];
     let rest = '';
     let position = 0;
     for (const { code, start, end } of codes) {
@@ -136,20 +139,21 @@ export function extract(text) {
       // In "create `a`, `b` and `c`", the verb is about the whole list.
       const before = nearby.replace(LIST, '');
       const after = content.slice(end, end + 120).replace(REST_OF_LIST, '').replace(/<\/td>\s*<td\b[^<>]*>/i, '|');
+      const owner = (before.match(OWNER_BEFORE) ?? after.match(OWNER_AFTER))?.[1];
       const isMissing = MISSING_BEFORE.test(before) || MISSING_AFTER.test(after)
         || TO_DELETE.test(content.slice(0, start)) || (nearby.endsWith('~~') && after.startsWith('~~')) || /<(?:del|s|strike)>$/i.test(nearby);
       if (!isMissing && !/^\s+there\b/.test(after) && !NOT_TO_RUN.test(nearby) && !SUCH_AS.test(before) && !OTHER_REPO.test(nearby)
-        && !HAS_PASSED.test(content.slice(end, end + 40)) && !PASSED.test(nearby)) {
+        && !HAS_PASSED.test(content.slice(end, end + 40)) && !PASSED.test(nearby) && !RATHER_THAN.test(nearby) && !IF_DEFINED.test(after)) {
         const around = `${nearby} ${content.slice(end, end + 120)}`; // with the rest of a list
-        items.push(...findCommands(code, newBlock(), line, mentions, `${nearby} ${after}`, section).map((command) => ({ ...command, around })));
+        items.push(...findCommands(code, newBlock(), line, mentions, `${nearby} ${after}`, section).map((command) => ({ ...command, around, owner, target })));
       }
       const path = code.replace(LINE_NUMBERS, '');
       if (looksLikePath(path)) {
         if (isMissing || TO_CREATE.test(nearby) || (TO_CREATE.test(before) && !ADD.test(before)) || WRITTEN.test(before) || WRITTEN.test(nearby) || MADE_LATER.test(after) || PLANNED.test(after)
           || isTitleOfCode(content, lines, index)) absent.add(path);
         else if (!isLinkText(content, start, end)
-          && !OF_READER.test(before) && !OTHER_REPO.test(nearby) && !EXAMPLE.test(nearby) && !ELSEWHERE.test(after) && !AT_COMMIT.test(nearby)) {
-          items.push({ type: 'code', path, line, section, setting: SETTING.test(before), place: after.match(IN_PLACE)?.[1] });
+          && !OF_READER.test(before) && !OTHER_REPO.test(nearby) && !EXAMPLE.test(nearby) && !ELSEWHERE.test(after) && !AT_COMMIT.test(nearby) && !AT_COMMIT.test(before)) {
+          items.push({ type: 'code', path, line, section, setting: SETTING.test(before), place: after.match(IN_PLACE)?.[1], owner, target });
         }
       }
       rest += `${content.slice(position, start)} `;
@@ -262,8 +266,8 @@ export function removeComments(text, inComment, canContinue) {
 }
 
 // The items of a list around one of them: "`a`, `b` and ", then ", `d` or `e`".
-const LIST = /(?:`[^`]+`(?:\s*,\s*(?:(?:and|or)\s+)?|\s+(?:and|or)\s+))+$/;
-const REST_OF_LIST = /^(?:(?:\s*,\s*(?:(?:and|or)\s+)?|\s+(?:and|or)\s+)`[^`]+`)+/;
+const LIST = /(?:`[^`]+`(?:\s*[,、]\s*(?:(?:and|or)\s+)?|\s+(?:and|or|\+)\s+))+$/;
+const REST_OF_LIST = /^(?:(?:\s*[,、]\s*(?:(?:and|or)\s+)?|\s+(?:and|or|\+)\s+)`[^`]+`)+/;
 
 // Words before the path of a file that the reader has to create: "create a file at `x`".
 const TO_CREATE = /\b(?:(?:creat(?:e|es|ing)|add)\s+(?:or\s+(?:update|edit)\s+)?(?:(?:a|an|the|new|file),?\s+)*|(?:creat(?:e|es|ing)|add)\b[^`.;,()]{0,40}(?:\sat|\slike|\ssuch\s+as|:)\s+|\bnew\b[^`.;,()]{0,40}\sfile\s+(?:called|named)\s+|\ba\s+new\s+|call\s+(?:the|this|your)\s+(?:new\s+)?file\s+|(?:creat(?:e|es|ing)|add)\b[^`.;,()]{0,40}\s(?:called|named)\s+|installed\s+to\s+)$/i;
@@ -272,10 +276,10 @@ const TO_CREATE = /\b(?:(?:creat(?:e|es|ing)|add)\s+(?:or\s+(?:update|edit)\s+)?
 const ADD = /\badd\s+$/i;
 
 // Words before a file that a program makes: "writes `x`", "saved to `x`", "copy `a` to `x`".
-const WRITTEN = /\b(?:(?:writ(?:e|es|ten|ing)|generat(?:e|es|ed|ing)|emit(?:s|ted)?|sav(?:e|es|ed|ing)|export(?:s|ed)?|outputs?)(?:\b[^`.;,()]{0,40})?\s(?:to|into|as)\s+|(?:writes?|generate[sd]?|emits?|outputs?)\s+(?:(?:a|an|the|new|file)\s+)*|(?:copy|rename)\s+`[^`]+`\s+(?:file\s+)?(?:to|into|as)\s+|(?:copy|rename|move|download)\s+(?:it|them)\s+(?:to|into|as)\s+)$/i;
+const WRITTEN = /\b(?:(?:writ(?:e|es|ten|ing)|generat(?:e|es|ed|ing)|emit(?:s|ted)?|sav(?:e|es|ed|ing)|export(?:s|ed)?|outputs?)(?:\b[^`.;,()]{0,40})?\s(?:to|into|as)\s+|(?:writes?|generate[sd]?|emits?|outputs?)\s+(?:(?:a|an|the|new|file)\s+)*|(?:copy|rename)\s+`[^`]+`\s+(?:file\s+)?(?:to|into|as)\s+|(?:copy|rename|move|download)\s+(?:it|them)\s+(?:to|into|as)\s+)$|(?:[写存](?:进|入|到)|保存[到为]|生成)\s*$/i;
 
 // Words after a file that may not be there: "`x` is generated by", "if `x` exists".
-const MADE_LATER = /^(?:\s+file)?,?\s+(?:(?:which|that)\s+)?(?:exists?\b|(?:is|are|gets?|will\s+be)\s+(?:auto(?:matically)?[\s-]*)?(?:generated|created|written|produced|(?:git-?)?ignored|optional|absent|missing)\b)|^,?\s+\(?if\s+(?:present|any|available|it\s+exists|there\s+is\s+one|(?:the|your)\s+(?:repo|repository|project)\s+has\s+(?:one|it))\b/i;
+const MADE_LATER = /^(?:\s+file)?,?\s+(?:(?:which|that)\s+)?(?:exists?\b|(?:is|are|gets?|will\s+be)\s+(?:auto(?:matically)?[\s-]*)?(?:generated|created|written|produced|(?:git-?)?ignored|optional|absent|missing)\b)|^,?\s+\(?if\s+(?:present|any|available|it\s+exists|there\s+is\s+one|(?:the|your)\s+(?:repo|repository|project)\s+has\s+(?:one|it))\b|^\s+\(create\s+it\b/i;
 
 // The folder or file that a command makes: `xo db -o models`. A source folder also holds files written by people.
 const OUTPUT = /\s(?:-o|--out(?:put)?(?:-?(?:dir|file|path))?)[\s=]+["']?(?:\.\/)*(?!(?:src|app|lib)\/*["']?(?:\s|$))(\w[\w./-]*?)\/*["']?(?=\s|$)/g;
@@ -288,23 +292,31 @@ const ELSEWHERE = /^(?:\s+file)?\s+(?:in|inside|from|of)\s+(?:your\b|(?:that|the
 const IN_PLACE = /^(?:\s+file)?\s+(?:in|from|inside)\s+`([^`\s]+)`/i;
 
 // A file as it was at one commit: "at commit `1a2b3c4`, `x`" or "in Git history at `1a2b3c4`, `x`".
-const AT_COMMIT = /\b(?:commit|history\s+at)\s+`[\da-f]{7,40}`(?:,|\s+is)?\s+$/i;
+const AT_COMMIT = /\b(?:commit|history\s+at)\s+`[\da-f]{7,40}`(?:[,:]|\s+is)?\s+\(?$/i;
 
 // Words before a file of the reader's project: "in your `x`", "your plugin's `x`", "e.g. `x`", or of
 // the original project: "upstream's `x`". Also the examples of a pattern: "`*.js` matches `x`".
-const OF_READER = /(?:\byour(?:\s+own|\s+[\w-]+['’]s)?|\bupstream(?:['’]s)?|\bmatches|\bnot\s+match|\be\.g\.,?|\bfor example,?(?:\s+as)?)\s+$/i;
+const OF_READER = /(?:\byour(?:\s+own|\s+[\w-]+['’]s)?|\b(?:that|each|every)\s+(?:folder|project|repo|repository|package|plugin|app)['’]s|\bupstream(?:['’]s)?|\bmatches|\bnot\s+match|\be\.g\.,?|\bfor example,?(?:\s+as)?)\s+$/i;
 
 // Words before a file or a command of another project: "their own `x`", or after a link to its
 // repository: "[tool](https://github.com/owner/tool) `x`".
 const OTHER_REPO = /(?:\btheir\s+own|\]\(https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/?\))\s+$/i;
 
-// "Examples: `x` for icons, `y` for fonts".
-const EXAMPLE = /\bexamples?\**:\**\s+(?:`[^`]*`[^`]*)*$/i;
+// The other project that a file or a command belongs to: "vite-task's `x`" or "`x` in mobends-api".
+const OWNER_BEFORE = /(?:^|[\s(])([a-z][\w.]*(?:-[\w.]+)+)['’]s?\s+$/i;
+const OWNER_AFTER = /^\s+in\s+([a-z][a-z\d]*(?:-[a-z\d]+)+)(?=[,;)]|\.(?:\s|$)|$)/i;
+
+// In a table, a link to a folder or a file on GitHub, which may be in another repository.
+const GITHUB_TARGET = /^\s*\|.*\]\(https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/(?:tree|blob)\/[\w.-]+\/([\w./-]+)/;
+
+// "Examples: `x` for icons, `y` for fonts", or "a longer path, such as `x`". But "the files such
+// as `x`" are often real.
+const EXAMPLE = /\bexamples?\**:\**\s+(?:`[^`]*`[^`]*)*$|\b(?:an?|another)\s[^`.;()]{0,80}\ssuch\s+as\s+$/i;
 
 // Words around something that the text itself says is missing: "replaces `x`", "there is
 // no `x`", "`x` was removed".
-const MISSING_BEFORE = /(?<![a-z])(?:(?:replace[sd]|replacing|instead\s+of|remov(?:es|ed|ing)|delet(?:es|ed|ing)|renamed|formerly|(?:there\s+(?:is|was)|with)\s+(?:\w+\s+)?\**no|(?:has|have|defines?)\s+no|(?<=(?:^|[.(:;])\s*)no|no\s+longer\s+an?y?)\s+(?:the\s+)?|(?:does|do)(?:\s+not|n['’]t)[*_]*\s+(?:include|have|contain)\s+(?:(?:an?|any|the)\s+)?)$/i;
-const MISSING_AFTER = /^(?:\s+(?:file|script|command|folder))?,?\s+(?:(?:which|that)\s+)?\**(?:(?:is|are|was|were|has\s+been)\s+\**(?:(?:also|now|already)\s+)?(?:gone|removed|deleted|renamed|retired|no[t\s]+(?:longer\s+)?in)|no\s+longer\s+exists?|does\s*n[o'’]t\s+exist)\b|^\s+@\s+`?[\da-f]{7,40}\b|^\s+(?:deleted|removed)[,.;)]|^[^|]*\|\s*(?:deleted|removed)\b/i;
+const MISSING_BEFORE = /(?<![a-z])(?:(?:replace[sd]|replacing|instead\s+of|remov(?:es|ed|ing)|delet(?:es|ed|ing)|renamed|formerly|(?:there\s+(?:is|was)|with)\s+(?:\w+\s+)?\**no|(?:has|have|defines?)\s+no|(?<=(?:^|[.(:;])\s*)no|no\s+longer\s+an?y?)\s+(?:the\s+)?|(?:does|do)(?:\s+not|n['’]t)[*_]*\s+(?:include|have|contain)\s+(?:(?:an?|any|the)\s+)?|(?:removed|deleted)\b[^`.;:]{0,60}:\s+)$|(?:删除|移除|删掉)了?\s*$/i;
+const MISSING_AFTER = /^(?:\s+(?:file|script|command|folder))?,?\s+(?:(?:which|that)\s+)?\**(?:(?:is|are|was|were|has\s+been)\s+\**(?:(?:also|now|already)\s+)?(?:gone|removed|deleted|renamed|retired|no[t\s]+(?:longer\s+)?in)|no\s+longer\s+exists?|does\s*n[o'’]t\s+exist)\b|^\s+@\s+`?[\da-f]{7,40}\b|^\s+(?:is|are)\s+not\s+(?:included|bundled|shipped)\b|^\s+(?:deleted|removed)(?:[,.;)]|\s+\()|^\s*[(（]?(?:仓库)?已(?:删|移除)|^\s*[을를]\s*삭제|^[^|]*\|\s*(?:deleted|removed)\b/i;
 
 // "- Delete `x`", in a list of steps.
 const TO_DELETE = /^\s*(?:[-*+]|\d+[.)])\s+(?:\[.\]\s+)?\**(?:delete|remove)\**:?\**\s+(?:the\s+)?$/i;
@@ -323,6 +335,10 @@ const SUCH_AS = /(?:\be\.g\.,?|\(usually)\s+$/i;
 
 // Words before a command that must not be run, or before a list of them.
 const NOT_TO_RUN = /\b(?:must\s+not|do\s+not|don['’]t|never)\s+(?:continue\s+|keep\s+)?(?:run(?:ning)?|us(?:e|ing))\b[^.;:`]*(?:`[^`]*`(?:,|,?\s+(?:or|and))\s+)*$/i;
+
+// "Run `npm run test`, not `npm test`", or "`npm run check` if the package defines it".
+const RATHER_THAN = /[,(]\s+not\s+$/i;
+const IF_DEFINED = /^[^`.;|]{0,60}\bif\s+(?:it|they|(?:the|that|this)\s+(?:package|project|script))\s+(?:(?:defines?|exists?)\b|has\s+(?:it|one|this|that)\b)/i;
 
 // The result of a command that was run at another time: "| `npm run lint` | Passed |", "`npm test`: PASS"
 // or "Passed: `npm run lint`". Not "`npm test` must pass".

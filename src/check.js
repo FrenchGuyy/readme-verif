@@ -6,15 +6,23 @@ import { GENERATED_FOLDERS, FOLDER_OF_MAKEFILE, isTemplate, resolve, startsElsew
 import { filesByName, pathFrom, suggest } from './suggest.js';
 import { tools } from './tools/index.js';
 
-// Names to replace, such as vX.Y.Z.md, RFC-NNNN.md, YYYY-MM-DD.md, 1.MINOR.md, PLUGIN_NAME.js,
-// your-app/, my-app/, foo.js, a/.../b or src/...js.
-const PLACEHOLDER = /(^|[^A-Za-z])v?(X\.Y|(?<=v)N|N{3,}|X{3,}|YYYY|MAJOR|MINOR)(?![A-Za-z])|[A-Z]_(?:NAME|TYPE|URL)(?![A-Za-z])|^[a-z_]+_url$|^\[[A-Z][A-Z_]*\]$|(^|\/)(your[-_]|\.\.\.|(my[-_](app|project|plugin|package|component|feature|skill)|[Ff]oo|[Bb]ar|[Bb]az)(?![\w-]))/;
+// Names to replace, such as vX.Y.Z.md, X-Y.md, xx.json, path/name.php, RFC-NNNN.md, YYYY-MM-DD.md,
+// 1.MINOR.md, PLUGIN_NAME.js, your-app/, my-app/, foo.js, a/.../b or src/...js.
+const PLACEHOLDER = /(^|[^A-Za-z])v?(X[.-]Y|(?<=v)N|N{3,}|X{3,}|YYYY|MAJOR|MINOR)(?![A-Za-z])|[A-Z]_(?:NAME|TYPE|URL)(?![A-Za-z])|(?:^|\/)(?:x{2,}|path\/name)\.[a-z]+$|^(?:[a-z_]+_)?url$|^\[[A-Z][A-Z_]*\]$|(^|\/)(your[-_]|\.\.\.|(my[-_](app|project|plugin|package|component|feature|skill)|[Ff]oo|[Bb]ar|[Bb]az)(?![\w-]))/;
 
 // In a text, also example.md, my_plugin.py, X.glsl or x.md. A link usually leads to a real file.
 const EXAMPLE_FILE = /(^|\/)(?:(?:example|you|X)\.|x\.(?!(?:svg|png)$)|my[-_][\w-]+\.(?!md$))\w+$/;
 
 // And stt/myprovider.py, Sources/MyAppKit/a.swift or lib/LANG/a.md, unless this folder exists.
 const SAMPLE = /\/(?:(?:my(?:app|plugin|provider|project|package|component|feature|skill|module|service|tool|extension)(?![a-z])|My(?:App|Plugin|Provider|Project|Package|Component|Feature|Skill|Module|Service|Tool|Extension)(?![a-z]))[^/]*|(?:NAME|APP|TASK|SLUG|ID|KEY|LANG|MODULE|PACKAGE|PLUGIN)(?=\/))|\/(?:NAME|KEY|ID)\.\w+(?:\.\w+)?$|[-_]N\.\w+$/;
+
+// These documents name the files of other projects, whose code is used here, next to an address
+// or a commit. They also say where this code is now, in a folder that exists.
+const ABOUT_OTHERS = /(^|\/)(?:notices?|[^/]*third[-_ ]?party[^/]*)\.md$/i;
+const ORIGIN = /github\.com\/|\b[\da-f]{7,40}\b/;
+
+// The addresses of the pages that Rust makes: `vulkan/struct.Api.html`.
+const RUST_PAGE = /(^|\/)(?:struct|enum|trait|fn|macro|type|union|constant)\.\w+\.html$/;
 
 // Files that a compiler makes, which are rarely in the repository.
 const COMPILED = /\.(?:so|dll|dylib|exe|o|a|class|pyc|pdb)$/i;
@@ -89,16 +97,26 @@ export function check(document, project, { ignore = [] } = {}) {
 
   const text = project.read(document);
   const onlyLinks = [OLD_VERSION, OTHER_TIME, REPORT].some((kind) => kind.test(document));
-  const addresses = [...new Set([...text.matchAll(FOLDER_OF_MAKEFILE)].map((m) => m[1]))];
+  const addresses = [...new Set([...text.matchAll(FOLDER_OF_MAKEFILE)].map((m) => m[1] ?? m[2]))];
   const isForProject = FOR_PROJECT.test(document);
   const openApiReadme = text.match(OPENAPI_README)?.[1];
-  for (const item of extract(text)) {
+  const items = extract(text);
+  const lines = ABOUT_OTHERS.test(document) ? text.split(/\r?\n/) : [];
+  const owners = new Map(); // name => whether it is another project
+  const isOther = (owner) => {
+    if (!owners.has(owner)) owners.set(owner, isOwnedByOther(owner, project));
+    return owners.get(owner);
+  };
+  const examples = new Set(items.filter((item) => item.isArgument).map((item) => item.name));
+  for (const item of items) {
     if (ignored.has(toName(item.name ?? item.path)) || (onlyLinks && (item.type === 'command' || item.type === 'code'))) continue;
     if (item.type === 'heading' && ignored.has(toName(`${item.path}#${item.anchor}`))) continue;
     if (item.type === 'link' && item.path === openApiReadme) continue;
     if (item.type === 'command' && !isForProject && ((SKILL_NOTES.test(document) && USUAL_SCRIPT.test(item.name)) || addsScript(text, item.name))) continue;
+    if (item.type !== 'link' && (isOther(item.owner) || (item.target && project.type(item.target) === null))) continue;
+    if (item.type === 'code' && ORIGIN.test(lines[item.line - 1] ?? '') && ![folder, ''].some((f) => project.type(resolve(f, `${item.path}/..`) ?? ''))) continue;
     if (item.type === 'code' && FOR_ASSISTANTS.test(item.path) && !isForProject) continue;
-    const message = item.type === 'command' ? checkCommand({ ...item, text, addresses, document, isGuide: !isReadme(document) && !isForProject }, folder, project)
+    const message = item.type === 'command' ? checkCommand({ ...item, text, addresses, document, isExample: examples.has(item.name), isGuide: !isReadme(document) && !isForProject }, folder, project)
       : item.type === 'heading' ? checkHeading(item, document, folder, project)
       : checkPath({ ...item, isPage: PAGE.test(text) }, document, folder, project);
     if (message) problems.set(`${item.line} ${message}`, { line: item.line, message });
@@ -135,6 +153,18 @@ function isSample(path, folder, project) {
   return ![folder, ''].some((f) => project.type(resolve(f, start)));
 }
 
+/**
+ * Tells if a name such as `vite-task`, in "vite-task's `x`", is another project: neither a folder
+ * of this one, nor its own name, in package.json or in the title of its README.
+ */
+function isOwnedByOther(owner, project) {
+  if (!owner) return false;
+  const name = owner.toLowerCase();
+  if (project.folders().some((f) => f.split('/').pop().toLowerCase() === name)) return false;
+  const read = (file, pattern) => (project.type(file) === 'file' && project.read(file).match(pattern)?.[0].toLowerCase()) || '';
+  return ![read('README.md', /^\s{0,3}(?:#\s|.*<h1\b).*$/im), read('package.json', /"name"\s*:.*/)].some((title) => title.replaceAll(' ', '-').includes(name));
+}
+
 /** Tells if a text such as "`x` in `../other`" or "`x` in `owner/other`" names another project. */
 function isOtherProject(place, folder, project) {
   if (!place) return false;
@@ -151,6 +181,7 @@ function checkPath({ type, path, section, isPage, setting, isPrivate, place }, d
   if (type === 'link' && (!/[\p{L}\p{N}]/u.test(path) || /^\\[a-z]/i.test(path) || SITE_SYNTAX.test(path) || isForLanguage(path, folder, project) || isSiteLabel(path, document, folder, project)
     || isNextPage(path, document, folder, project) || isPageElsewhere(path, document, project) || isElixirPage(path, document, folder, project)
     || (isPage && isRoute(path, document, folder, project)))) return null;
+  if (type === 'link' && RUST_PAGE.test(path)) return null;
   if (type === 'link' && LLMS_FILE.test(path) && !isOnGitHub(document)) return null;
   if (type === 'code' && ((setting && MADE_BY_PROGRAM.test(path)) || COMPILED.test(path) || isOtherProject(place, folder, project))) return null;
   if (type === 'code' && (/^\.git(?:hub\/aw)?\//.test(path) || EXAMPLE_FILE.test(path) || isSample(path, folder, project) || isSymbol(path, folder, project))) return null;

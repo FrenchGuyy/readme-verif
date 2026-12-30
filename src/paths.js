@@ -57,10 +57,15 @@ export function followCds(folder, { cds, home = '' }, project) {
   return current;
 }
 
-/** Folders named in the same section as a command: "run `make html` in `docs`". */
-export function mentionedFolders({ mentions = [] }, folder, project) {
-  return [...mentions]
-    .flatMap((name) => placesOf(name, folder))
+// "Use the Makefile [here](https://github.com/owner/project/tree/main/docs/examples)."
+export const FOLDER_OF_MAKEFILE = /\bmakefile\b[^\n]{0,80}https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/tree\/[\w.-]+\/([\w./-]+)/gi;
+
+/**
+ * Folders named in the same section as a command: "run `make html` in `docs`". `addresses` holds
+ * the folders of a Makefile whose full address is anywhere in the document.
+ */
+export function mentionedFolders({ mentions = [], addresses = [] }, folder, project) {
+  return [...[...mentions].flatMap((name) => placesOf(name, folder)), ...addresses.map((path) => resolve('', path))]
     .filter((f) => f && project.type(f) === 'folder');
 }
 

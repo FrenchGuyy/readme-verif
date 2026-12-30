@@ -122,7 +122,7 @@ test('skips the result of a command that was run at another time', () => {
 
 test('skips npm --prefix when the folder or the script is not certain', () => {
   assert.deepEqual(linesOf(block('npm --prefix app run x', 'npm --prefix docs run x', 'npm --prefix ../client run x', 'npm --prefix <folder> run x', 'npm --prefix $DIR run x', 'npm run x --prefix')), []);
-  assert.deepEqual(linesOf(block('npm --prefix client run x --if-present', 'npm --prefix client test', 'npm --prefix client install', 'npm --prefix client run x -w y')), []);
+  assert.deepEqual(linesOf(block('npm --prefix client run x --if-present', 'npm --prefix client install', 'npm --prefix client run x -w y')), []);
   assert.deepEqual(linesOf(block('npm --prefix client run start'), {}, { 'client/server.js': '' }), []);
   const other = '{"scripts":{"y":"x"}}';
   assert.deepEqual(linesOf(block('npm --prefix dist run x', 'npm --prefix my-template run x', 'npm --prefix broken run x'), {}, { 'broken/package.json': '{{ name }}', 'dist/package.json': other, 'my-template/package.json': other }), []);
@@ -893,4 +893,94 @@ test('checks links to a generated folder that is in the repository', () => {
   assert.deepEqual(linesOf('[a](build/no.md)', {}, { 'build/README.md': '' }), []);
   // A copy of the README made with the program.
   assert.deepEqual(linesIn('dist/README.md', '[a](docs/no.md)', files), []);
+});
+
+// Found by training on 284 more projects.
+test('skips a file that the text says may be missing', () => {
+  assert.deepEqual(linesOf('Read `src/a.js` (if present).\nUse `src/b.js` if the repo has one.\nNo `src/c.js` is needed.'), []);
+  assert.deepEqual(linesOf('Read `src/a.js` if you like.\nIs it ready? See `src/b.js`.'), [1, 2]);
+});
+
+test('skips a file of a tag, of an old commit or of another repository', () => {
+  assert.deepEqual(linesOf('The data (`src/a.js`, in the tag `old`).\nIn Git history at `aa81e9b`, `src/b.js`.\nSee [x](https://github.com/me/x) `src/c.js`.'), []);
+  assert.deepEqual(linesOf('See [the page](https://github.com/me/x/issues/2) and `src/c.js`.'), [1]);
+});
+
+test('skips a command of another repository, or one that is only an example', () => {
+  assert.deepEqual(linesOf('They run their own `npm run b`.'), []);
+  assert.deepEqual(linesOf('One command (e.g., `bun test`, `cargo check`, `npm run c`).\nStart the server (usually `npm run d`).'), []);
+  assert.deepEqual(linesOf('Do not continue using old commands such as `npm run dev`, `npm run e`.'), []);
+  assert.deepEqual(linesOf('Run `npm run a` in the tool repo.\nRun `bun test`, `npm run b`.'), [1, 2]);
+});
+
+test('follows a cd inside quotes', () => {
+  const files = { 'apps/api/package.json': '{"scripts":{"api":"x"}}' };
+  assert.deepEqual(linesOf(block('cd apps/api && npx deploy --cmd "cd ../.. && npm run dev"', 'cd apps/api && npm run dev'), {}, files), [3]);
+});
+
+test('skips names in capitals and numbered names that stand for others', () => {
+  assert.deepEqual(linesOf('`src/KEY/jobs.js` `src/KEY.glb.txt` `src/upgrade-N.js`'), []);
+  assert.deepEqual(linesOf('`src/KEYS/jobs.js` `src/plan.js`'), [1, 1]);
+});
+
+test('skips the pages that the site of an Elixir project makes', () => {
+  const files = { 'mix.exs': '' };
+  assert.deepEqual(linesIn('guides/a.md', '[a](Credo.Plugin.html#x) [b](b.html)', files), []);
+  assert.deepEqual(linesIn('guides/a.md', '[a](no.md) [b](../no/b.html)', files), [1, 1]);
+  assert.deepEqual(linesIn('guides/a.md', '[a](Credo.Plugin.html)'), [1]);
+  assert.deepEqual(linesOf('[a](Credo.Plugin.html)', {}, files), [1]);
+});
+
+test('checks only the links of a numbered design note', () => {
+  assert.deepEqual(linesIn('.claude/designs/mut-115-passkeys.md', '`npm run no` `src/no.js`\n[a](no.md)'), [2]);
+  assert.deepEqual(linesIn('docs/designs/colors.md', '`npm run no` `src/no.js`'), [1, 1]);
+});
+
+test('checks npm test and npm start, which need no "run"', () => {
+  const files = { 'package.json': '{"scripts":{"build":"x"}}' };
+  assert.deepEqual(messagesIn('README.md', block('npm test', 'npm start -- --port 1', 'npm install', 'npm t'), files), [
+    'command "npm test" does not exist (available: build)',
+    'command "npm start" does not exist (available: build)',
+  ]);
+  assert.deepEqual(messagesIn('CONTRIBUTING.md', 'Run `npm test`.', files).length, 1);
+  assert.deepEqual(messagesIn('docs/contributing.md', 'Run `npm test`.', files).length, 1);
+  assert.deepEqual(messagesIn('README.md', block('npm --prefix app test'), { ...files, 'app/package.json': '{"scripts":{"dev":"x"}}' }), ['command "npm --prefix app test" does not exist (available: dev)']);
+  assert.deepEqual(messagesIn('README.zh-CN.md', block('npm test'), files).length, 1);
+  assert.deepEqual(messagesIn('README.md', block('cd site', '', 'npm test'), { 'site/package.json': '{"scripts":{"dev":"x"}}' }).length, 1);
+  assert.deepEqual(messagesIn('README.md', block('npm test', 'npm start'), { 'package.json': '{"scripts":{"test":"x"}}', 'server.js': '' }), []);
+});
+
+test('skips npm test and npm start when they are about any project', () => {
+  const files = { 'package.json': '{"scripts":{"build":"x"}}' };
+  const count = (document, text, more = {}) => messagesIn(document, text, { ...files, ...more }).length;
+  assert.equal(count('docs/guide.md', 'Run `npm test`.'), 0);
+  assert.equal(count('building-blocks.md', 'Run `npm test`.'), 0);
+  assert.equal(count('README.md', 'The backend starts with `npm start`.', { 'backend/package.json': '{"scripts":{"start":"x"}}' }), 0);
+  const app = { 'app/package.json': files['package.json'], 'server/package.json': '{"scripts":{"start":"x"}}' };
+  assert.equal(count('app/README.md', 'Start the server with `npm start`.', app), 0);
+  assert.equal(count('app/README.md', 'Start the app with `npm start`.', app), 1);
+  assert.equal(count('examples/README.md', 'Run `npm start`.'), 0);
+  assert.equal(count('packages/create-app/README.md', 'Run `npm start`.', { 'packages/create-app/package.json': '{"scripts":{"build":"x"}}' }), 0);
+  assert.equal(count('README.md', 'Run your tests (`npm test`, `cargo test`).'), 0);
+  assert.equal(count('README.md', block('sandbox run -- npm test')), 0);
+  assert.equal(count('README.md', 'Go to `path/to/app/examples/web`, then run `npm start`.'), 0);
+  assert.equal(count('README.md', 'No `start` script: hosts that run `npm start` fail.'), 0);
+  assert.equal(count('README.md', 'This project defines no `npm test` script.'), 0);
+  assert.deepEqual(messagesIn('README.md', 'Run `npm test`.'), []);
+});
+
+test('skips npm start in the README of a library that the reader installs', () => {
+  const files = { 'package.json': '{"name":"@me/lib","scripts":{"build":"x"}}' };
+  const count = (text, more = {}) => messagesIn('README.md', text, { ...files, ...more }).length;
+  assert.equal(count(block('npm install @me/lib', 'npm start')), 0);
+  assert.equal(count('Run `npm i --save other @me/lib@latest`.\n\nThen run `npm start`.'), 0);
+  assert.equal(count(block('yarn add @me/lib', 'npm start')), 0);
+  // The tests are those of the library.
+  assert.equal(count(block('npm install @me/lib', 'npm test')), 1);
+  // After a clone, the reader is in the library.
+  assert.equal(count(`Run \`npm install @me/lib\`.\n\n${block('git clone https://x.y/lib', 'cd lib', 'npm start')}`), 1);
+  // Another package, a program, or an example with its own scripts.
+  assert.equal(count(block('npm install', 'npm install @me/lib-extra', 'npm start')), 1);
+  assert.equal(count(block('npm install -g @me/lib', 'npm start')), 1);
+  assert.equal(count(block('npm install @me/lib', 'cd site && npm start'), { 'site/package.json': '{"name":"site","scripts":{"dev":"x"}}' }), 1);
 });

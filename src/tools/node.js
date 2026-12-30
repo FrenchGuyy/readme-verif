@@ -18,14 +18,19 @@ const LATER = /\bcommands?\s+(?:will\s+)?(?:only\s+)?(?:work|exist|be\s+availabl
 export function parse(text) {
   const commands = /(?<![\w.@\/-])(npm|pnpm|yarn)\s+([^#]*?)(?=\s(?:npm|pnpm|yarn)\s|#|$)/g;
   return [...text.matchAll(commands)]
-    .map((m) => parseScript(m[1], m[2].trim().split(/\s+/)))
-    .filter(Boolean);
+    .map((m) => ({ ...parseScript(m[1], m[2].trim().split(/\s+/)), isArgument: /\s--\s+$/.test(text.slice(0, m.index)) }))
+    // In `sandbox run -- npm test`, this is only an example of a command.
+    .filter(({ name, noRun, isArgument }) => name && !(noRun && isArgument));
 }
+
+// The scripts that npm runs without the word "run".
+const WITHOUT_RUN = /^(?:test|start)$/;
 
 /**
  * Recognizes `npm run x`, `pnpm run x`, `yarn run x` and the short forms
  * `pnpm x` and `yarn x`. Returns { program, short, name }, or null. With
- * `npm --prefix site run x`, there is also a `directory`.
+ * `npm --prefix site run x`, there is also a `directory`. `npm test` and `npm start`
+ * only run scripts, never an installed program, so `short` is false and `noRun` is true.
  */
 function parseScript(program, allWords) {
   const { words, directory } = program === 'npm' ? takePrefix(allWords) : { words: allWords };
@@ -39,11 +44,13 @@ function parseScript(program, allWords) {
     else if (program !== 'npm' && !/^(--silent|-s)$/.test(words[i])) return null;
   }
   if (program === 'npm') {
-    if (short) return null;
+    if (short && !WITHOUT_RUN.test(words[i] ?? '')) return null;
     // npm also accepts its own options after the name, up to `--`.
     const end = words.includes('--') ? words.indexOf('--') : words.length;
     if (words.slice(0, end).some((o) => /^(-w|-ws|--(workspaces?|if-present)(=.*)?)$/.test(o))) return null;
   }
+  const noRun = program === 'npm' && short;
+  if (noRun) short = false;
   const name = (words[i] ?? '').replace(/^["'`]+|["'`.,:!?)\]]+$/g, '');
   // yarn starts what it prints with its version: `yarn run v1.22.19`.
   if (/^v\d+\.\d+\.\d+$/.test(name)) return null;
@@ -54,9 +61,9 @@ function parseScript(program, allWords) {
   // So do capital letters, such as NAME or YOUR_SCRIPT.
   if (/^[A-Z][A-Z_-]*$/.test(name)) return null;
   // `--prefix .` is the folder where the reader is, as without this option.
-  if (directory === undefined || /^\.\/*$/.test(directory)) return { program, short, name };
+  if (directory === undefined || /^\.\/*$/.test(directory)) return { program, short, noRun, name };
   // The same goes for the folder, such as <folder> or $DIR.
-  return /^[\w.@\/-]+$/.test(directory) ? { program, short, name, directory } : null;
+  return /^[\w.@\/-]+$/.test(directory) ? { program, short, noRun, name, directory } : null;
 }
 
 /** Takes `--prefix site`, `--prefix=site` or `-C site` out of the words, up to `--`. */
@@ -74,11 +81,12 @@ function takePrefix(allWords) {
 
 export function check(item, folder, project) {
   if (item.directory !== undefined) return checkPrefix(item, folder, project);
-  const { program, short, name, cds } = item;
+  const { program, short, noRun, name, cds, sentence, isSecondLook } = item;
   // An older command of yarn itself.
   if (program === 'yarn' && short && name === 'check') return null;
   if (short && !COMMON_SCRIPTS.has(name) && !name.includes(':')) return null;
-  const command = `${program} ${short ? '' : 'run '}${name}`;
+  if (noRun && isAnyProject(item, folder, project)) return null;
+  const command = `${program} ${short || noRun ? '' : 'run '}${name}`;
 
   let current = followCds(folder, item, project);
   if (current === null) return null;
@@ -91,6 +99,8 @@ export function check(item, folder, project) {
   // The docs of a template are about the project that it creates.
   if (isTemplate(folder) && !isTemplate(current)) return null;
   if (!project.type(file)) {
+    // The project may use another language. But after `cd site`, the root is only a second place to look.
+    if (noRun && !isSecondLook) return null;
     // Without a package.json above it, a page in a subfolder is often about another project.
     if (folder) return null;
     // The script may come from a submodule.
@@ -110,6 +120,15 @@ export function check(item, folder, project) {
   if (item.isGuide && COMMON_SCRIPTS.has(name) && !manifest.scripts && !root.scripts) return null;
   // Docs in a subfolder often mention scripts meant to be run from the root.
   if (!cds.length && Object.hasOwn(root.scripts ?? {}, name)) return null;
+
+  // The README of a library tells how to add it to an application, which then starts. But
+  // after `git clone`, the reader is in the library itself.
+  if (noRun && name === 'start' && !cds.some((cd) => cd.cloned) && isInstalled(manifest.name, item.text)) return null;
+
+  // Another folder may be the one that starts, or has the tests. A package only means another
+  // folder if the text has its name: "start the server with `npm start`".
+  const words = new Set(noRun && current ? sentence.toLowerCase().match(/[\w-]+/g) : []);
+  if (noRun && project.folders().some((f) => (!current || words.has(f.split('/').pop().toLowerCase())) && hasScript(f, name, project))) return null;
 
   if (program === 'yarn' || short) {
     // yarn and the short form also run programs that come from dependencies.
@@ -132,7 +151,7 @@ export function check(item, folder, project) {
  * differs from a real one by letter case.
  */
 function checkPrefix(item, folder, project) {
-  const { name, directory } = item;
+  const { name, directory, noRun } = item;
   const current = followCds(folder, item, project);
   if (current === null || isTemplate(folder)) return null;
   // The command may start from the folder of the document, from the root, or from a folder
@@ -154,7 +173,37 @@ function checkPrefix(item, folder, project) {
     if (accepts(scripts, name, target, project)) return null;
     available ??= Object.keys(scripts);
   }
-  return `command "npm --prefix ${directory} run ${name}" does not exist (available: ${listNames(available)})`;
+  return `command "npm --prefix ${directory} ${noRun ? '' : 'run '}${name}" does not exist (available: ${listNames(available)})`;
+}
+
+// The same command for other languages: "run `npm test`, `cargo test` or `pytest`".
+const OTHER_TESTS = /\bpytest\b|\b(?:cargo|go|mvn|gradle|gradlew|dotnet|mix|rspec|swift|flutter)\s+test\b/;
+
+// "Go to `examples/basic`", or `cd path/to/project`.
+const EXAMPLE_FOLDER = /(?:^|\/)(?:examples?|demos?|samples?|path\/to)\//;
+
+// These documents are about the project itself, also in another language: README.zh-CN.md.
+const ABOUT_PROJECT = /(^|\/)(readme|agents|claude|gemini|contributing|development|building|testing)(?:[._-][a-z]{2}(?:[-_][a-z]{2,4})?)?\.md$/i;
+
+/**
+ * `npm test` and `npm start` are the same in most projects, so many documents give them as an
+ * example. Only a README, or a document about the work on the project, is about its own scripts.
+ */
+function isAnyProject({ name, document, cds, mentions, sentence, around = sentence }, folder, project) {
+  const [, , kind] = document.match(ABOUT_PROJECT) ?? [];
+  return !kind || [...mentions].some((name) => EXAMPLE_FOLDER.test(name)) || OTHER_TESTS.test(around) || sentence.toLowerCase().includes(`no \`${name}\``) || /(^|\/)create-[^/]+$/.test(folder)
+    || (folder !== '' && /readme/i.test(kind) && !cds.length && !project.type(resolve(folder, 'package.json')));
+}
+
+const INSTALL = /\b(?:npm\s+(?:i|install|add)|pnpm\s+(?:i|install|add)|yarn\s+add)\s([^\n`;&|#]*)/g;
+
+/**
+ * Tells if a text installs this package in the project of the reader: `npm install my-library`.
+ * With `-g`, it is a program, and the project of the reader does not change.
+ */
+function isInstalled(name, text) {
+  return typeof name === 'string' && [...text.matchAll(INSTALL)].map((m) => m[1].split(/\s+/))
+    .some((words) => !words.some((word) => /^(?:-g|--global)$/.test(word)) && words.some((word) => word.replace(/(.)@.*$/, '$1') === name));
 }
 
 /** Tells if the package.json of a folder may be missing, or different, for the reader. */

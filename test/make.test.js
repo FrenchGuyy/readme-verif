@@ -6,7 +6,7 @@ import { check } from '../src/check.js';
 function project(files) {
   return {
     read: (c) => files[c],
-    list: () => [...new Set(Object.keys(files).map((f) => f.split('/')[0]))],
+    list: (c = '') => [...new Set(Object.keys(files).filter((f) => !c || f.startsWith(`${c}/`)).map((f) => f.slice(c && c.length + 1).split('/')[0]))],
     folders: () => [...new Set(Object.keys(files).flatMap((f) => f.split('/').slice(0, -1).map((_, i, all) => all.slice(0, i + 1).join('/'))))],
     type: (c) => {
       if (c in files) return 'file';
@@ -124,4 +124,55 @@ test('make: skips a target that many folders have', () => {
   const folders = (count) => Object.fromEntries(Array.from({ length: count }, (_, i) => [`packages/p${i}/Makefile`, 'missing:\n']));
   assert.deepEqual(withMakefile('all:\n', folders(4)), []);
   assert.deepEqual(withMakefile('all:\n', folders(3)), [1]);
+});
+
+// Found by hiding the targets of 129 real Makefiles.
+test('make: works out the functions that only change words', () => {
+  assert.deepEqual(withMakefile('PARTS = web api\n.PHONY: $(addprefix lint-,$(PARTS))\n$(addprefix lint-,$(PARTS)):\n\tx'), [1]);
+  assert.deepEqual(withMakefile('PARTS = missing\n$(addprefix missing-,$(PARTS)) $(PARTS:%=run-%):\n\tx'), [1]);
+  assert.deepEqual(withMakefile('PARTS = ing\n$(addprefix miss,$(PARTS)):\n\tx'), []);
+  assert.deepEqual(withMakefile('PARTS = miss\n$(addsuffix ing,$(PARTS)):\n\tx'), []);
+  assert.deepEqual(withMakefile('PARTS = ing\n$(PARTS:%=miss%):\n\tx'), []);
+  assert.deepEqual(withMakefile('SRC = $(shell ls)\n$(patsubst %.c,out/%.o,$(SRC)) $(SRC:.c=.o):\n\tx'), [1]);
+  // The other functions may give any name.
+  assert.deepEqual(withMakefile('$(foreach p,a b,$(p)):\n\tx'), []);
+  assert.deepEqual(withMakefile('$(addprefix miss,$(shell ls)):\n\tx'), []);
+});
+
+test('make: in a rule with a pattern, every target looks like it', () => {
+  assert.deepEqual(withMakefile('$(foreach p,a b,$(p)): out/%.o: src/%.c\n\tx'), [1]);
+  assert.deepEqual(withMakefile('$(foreach p,a b,$(p)): miss%: src/%.c\n\tx'), []);
+});
+
+test('make: settings and lists of files that are not there do not hide a mistake', () => {
+  assert.deepEqual(withMakefile('include .env\nall:\n'), [1]);
+  assert.deepEqual(withMakefile('OUT = build\n-include $(wildcard $(OUT)/*.d)\nall:\n'), [1]);
+  assert.deepEqual(withMakefile('include local.mk\nall:\n'), []);
+  assert.deepEqual(withMakefile('-include $(SETTINGS)\nall:\n'), []);
+});
+
+test('make: reads the files of a pattern', () => {
+  const files = { 'make/a.mk': 'other:\n', 'make/b.mk': 'missing:\n' };
+  assert.deepEqual(withMakefile('include $(wildcard make/*.mk)\n', files), []);
+  assert.deepEqual(withMakefile('include make/*.mk\n', files), []);
+  assert.deepEqual(withMakefile('include make/a*.mk\n', files), [1]);
+  // Without any file, the reader may have to add one.
+  assert.deepEqual(withMakefile('-include $(wildcard local/*.mk)\nall:\n', files), []);
+});
+
+test('make: understands .DEFAULT and the simple uses of eval', () => {
+  assert.deepEqual(withMakefile('.DEFAULT: help\nhelp:\n\tx'), [1]);
+  assert.deepEqual(withMakefile('.DEFAULT:\n\t@echo $@'), []);
+  assert.deepEqual(withMakefile('$(foreach s,a b,$(eval NAME_$(s) ?= x-$(s)))\nall:\n'), [1]);
+  assert.deepEqual(withMakefile('$(foreach s,a b,$(eval $(call rule,$(s))))\nall:\n'), []);
+  // The words that follow the first target are arguments.
+  const makefile = { Makefile: 'ARGS := x\n$(eval $(ARGS):;@:)\nrun:\n' };
+  assert.deepEqual(linesOf('`make run a`\n`make missing`', makefile), [2]);
+});
+
+test('make: accepts a target from a folder given by its full address', () => {
+  const files = { 'examples/azure/Makefile': 'missing:\n', 'docs/azure.md': `Use the Makefile [here](https://github.com/me/tool/tree/main/examples/azure/).\n\n## Deploy\n\n${block('make missing', 'make nope')}` };
+  assert.deepEqual(check('docs/azure.md', project({ ...base, ...files })).map((p) => p.line), [7]);
+  const other = { ...files, 'docs/azure.md': files['docs/azure.md'].replace('the Makefile [here]', '[this]') };
+  assert.deepEqual(check('docs/azure.md', project({ ...base, ...other })).map((p) => p.line), [6, 7]);
 });

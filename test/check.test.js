@@ -1052,3 +1052,58 @@ test('skips the commands that a package may not have', () => {
 test('skips the pages of the site that Rust makes', () => {
   assert.deepEqual(linesOf('[`Api`]: vulkan/struct.Api.html\n[b]: vulkan/no.html'), [2]);
 });
+
+test('reports a missing file given to a program', () => {
+  const files = { 'scripts/build.py': '', 'scripts/a.sh': '', 'tools/x.mjs': '' };
+  assert.deepEqual(check('README.md', project({ ...base, ...files, 'README.md': block('python scripts/missing.py --fast') })), [{
+    line: 2,
+    message: 'file "scripts/missing.py" not found',
+  }]);
+  assert.deepEqual(linesOf(block('python scripts/build.py', './scripts/a.sh', 'node --test tools/x.mjs # a note'), {}, files), []);
+  assert.deepEqual(linesOf(block('$ bash scripts/b.sh', './scripts/b.sh now', 'DEBUG=1 sudo sh ./scripts/b.sh', 'uv run python -u scripts/c.py', 'npx tsx tools/y.ts && node tools/z.js'), {}, files), [2, 3, 4, 5, 6, 6]);
+  assert.deepEqual(linesOf('Run `node tools/y.mjs` first.', {}, files), [1]);
+  assert.deepEqual(linesOf(block('python scripts/b.py'), { ignore: ['scripts/b.py'] }, files), []);
+});
+
+test('a path alone in backticks is reported once', () => {
+  assert.deepEqual(linesOf('Run `./scripts/b.sh`.', {}, { 'scripts/a.sh': '' }), [1]);
+});
+
+test('finds the file of a command from every folder that the reader may be in', () => {
+  const files = { 'scripts/a.py': '', 'client/tools/b.py': '', 'client/README.md': block('python tools/b.py', 'python scripts/a.py', 'python tools/c.py') };
+  assert.deepEqual(check('client/README.md', project({ ...base, ...files })).map((p) => p.line), [4]);
+  assert.deepEqual(linesOf(block('cd client', 'python tools/b.py', 'python tools/c.py'), {}, files), [4]);
+  assert.deepEqual(linesOf('In `client`, run `python tools/b.py`.', {}, files), []);
+});
+
+test('skips the file of a command when there is any doubt', () => {
+  const files = { 'scripts/a.py': '', 'other/moved.py': '', '.gitignore': 'scripts/local.py\n' };
+  // In an unknown folder, with the name of another file, ignored, generated, without a folder, or to replace.
+  assert.deepEqual(linesOf(block('python tools/b.py', 'python scripts/moved.py', 'python scripts/local.py', 'node dist/scripts/b.js',
+    'python b.py', './install.sh', 'python scripts/<name>.py', 'python scripts/your_script.py', 'bash scripts/tool.sh', 'python scripts/script_name.py', 'node --test scripts/specific.test.ts', 'source /opt/tool/env.sh', 'node "/scripts/b.js"'), {}, files), []);
+  // Not a file to run.
+  assert.deepEqual(linesOf(block('echo python scripts/b.py', 'python -m scripts.b', 'python -c "import b"', 'docker run x python scripts/b.py'), {}, files), []);
+});
+
+test('skips the file of a command in another project', () => {
+  const files = { 'scripts/a.py': '' };
+  assert.deepEqual(linesOf(block('cd ../other', 'python scripts/b.py'), {}, files), []);
+  assert.deepEqual(linesOf(block('(cd "$OTHER" && python scripts/b.py)'), {}, files), []);
+  assert.deepEqual(linesOf(block('cd ../client', 'python scripts/b.py'), {}, files), [3]);
+});
+
+test('skips the file of a command that the text shows as an example, or that the reader makes', () => {
+  const files = { 'scripts/a.py': '' };
+  assert.deepEqual(linesOf('Use another program, such as `python scripts/b.py`.', {}, files), []);
+  assert.deepEqual(linesOf('A text like `python scripts/b.py` works too.', {}, files), []);
+  assert.deepEqual(linesOf('Save `scripts/b.py` and run `python scripts/b.py`.', {}, files), []);
+  assert.deepEqual(linesOf(block('curl -o scripts/b.sh https://x.y/b.sh', 'bash scripts/b.sh', 'cat > scripts/c.sh', './scripts/c.sh'), {}, files), []);
+});
+
+test('in a skill for other projects, only checks the files of the skill itself', () => {
+  const text = block('python scripts/b.py');
+  const files = { ...base, 'scripts/a.py': '', 'skills/one/SKILL.md': text, 'skills/two/SKILL.md': text, 'skills/two/scripts/c.py': '', '.claude/skills/three/SKILL.md': text };
+  assert.deepEqual(check('skills/one/SKILL.md', project(files)), []);
+  assert.deepEqual(check('skills/two/SKILL.md', project(files)).map((p) => p.line), [2]);
+  assert.deepEqual(check('.claude/skills/three/SKILL.md', project(files)).map((p) => p.line), [2]);
+});

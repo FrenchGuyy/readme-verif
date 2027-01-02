@@ -142,17 +142,21 @@ export function extract(text) {
       const owner = (before.match(OWNER_BEFORE) ?? after.match(OWNER_AFTER))?.[1];
       const isMissing = MISSING_BEFORE.test(before) || MISSING_AFTER.test(after)
         || TO_DELETE.test(content.slice(0, start)) || (nearby.endsWith('~~') && after.startsWith('~~')) || /<(?:del|s|strike)>$/i.test(nearby);
+      // An example, or a file of another project.
+      const isOther = OF_READER.test(before) || OTHER_REPO.test(nearby) || EXAMPLE.test(nearby) || ELSEWHERE.test(after) || AT_COMMIT.test(nearby) || AT_COMMIT.test(before);
       if (!isMissing && !/^\s+there\b/.test(after) && !NOT_TO_RUN.test(nearby) && !SUCH_AS.test(before) && !OTHER_REPO.test(nearby)
         && !HAS_PASSED.test(content.slice(end, end + 40)) && !PASSED.test(nearby) && !RATHER_THAN.test(nearby) && !IF_DEFINED.test(after)) {
         const around = `${nearby} ${content.slice(end, end + 120)}`; // with the rest of a list
-        items.push(...findCommands(code, newBlock(), line, mentions, `${nearby} ${after}`, section).map((command) => ({ ...command, around, owner, target })));
+        items.push(...findCommands(code, newBlock(), line, mentions, `${nearby} ${after}`, section)
+          // A path alone is checked below.
+          .filter((command) => command.tool !== 'file' || !(command.name === code || isOther || /\b(?:such\s+as|like)\s+$/i.test(nearby)))
+          .map((command) => ({ ...command, around, owner, target })));
       }
       const path = code.replace(LINE_NUMBERS, '');
       if (looksLikePath(path)) {
         if (isMissing || TO_CREATE.test(nearby) || (TO_CREATE.test(before) && !ADD.test(before)) || WRITTEN.test(before) || WRITTEN.test(nearby) || MADE_LATER.test(after) || PLANNED.test(after)
           || isTitleOfCode(content, lines, index)) absent.add(path);
-        else if (!isLinkText(content, start, end)
-          && !OF_READER.test(before) && !OTHER_REPO.test(nearby) && !EXAMPLE.test(nearby) && !ELSEWHERE.test(after) && !AT_COMMIT.test(nearby) && !AT_COMMIT.test(before)) {
+        else if (!isOther && !isLinkText(content, start, end)) {
           items.push({ type: 'code', path, line, section, setting: SETTING.test(before), place: after.match(IN_PLACE)?.[1], owner, target });
         }
       }
@@ -176,7 +180,7 @@ export function extract(text) {
   });
   flush();
   flush(pre);
-  return items.filter((item) => item.type !== 'code' || !absent.has(item.path));
+  return items.filter((item) => !(item.type === 'code' && absent.has(item.path)) && !(item.tool === 'file' && absent.has(item.name)));
 }
 
 /** Tells if a line ends a code block. After a list marker, as in a JSDoc comment, it is still code. */
@@ -270,7 +274,7 @@ const LIST = /(?:`[^`]+`(?:\s*[,、]\s*(?:(?:and|or)\s+)?|\s+(?:and|or|\+)\s+))+
 const REST_OF_LIST = /^(?:(?:\s*[,、]\s*(?:(?:and|or)\s+)?|\s+(?:and|or|\+)\s+)`[^`]+`)+/;
 
 // Words before the path of a file that the reader has to create: "create a file at `x`".
-const TO_CREATE = /\b(?:(?:creat(?:e|es|ing)|add)\s+(?:or\s+(?:update|edit)\s+)?(?:(?:a|an|the|new|file),?\s+)*|(?:creat(?:e|es|ing)|add)\b[^`.;,()]{0,40}(?:\sat|\slike|\ssuch\s+as|:)\s+|\bnew\b[^`.;,()]{0,40}\sfile\s+(?:called|named)\s+|\ba\s+new\s+|call\s+(?:the|this|your)\s+(?:new\s+)?file\s+|(?:creat(?:e|es|ing)|add)\b[^`.;,()]{0,40}\s(?:called|named)\s+|installed\s+to\s+)$/i;
+const TO_CREATE = /\b(?:(?:creat(?:e|es|ing)|add)\s+(?:or\s+(?:update|edit)\s+)?(?:(?:a|an|the|new|file),?\s+)*|(?:creat(?:e|es|ing)|add)\b[^`.;,()]{0,40}(?:\sat|\slike|\ssuch\s+as|:)\s+|\bnew\b[^`.;,()]{0,40}\sfile\s+(?:called|named)\s+|\ba\s+new\s+|call\s+(?:the|this|your)\s+(?:new\s+)?file\s+|\bsave\s+|(?:creat(?:e|es|ing)|add)\b[^`.;,()]{0,40}\s(?:called|named)\s+|installed\s+to\s+)$/i;
 
 // "Add `a` and `b` to the list" is often about files that are already there.
 const ADD = /\badd\s+$/i;

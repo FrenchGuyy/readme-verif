@@ -8,7 +8,8 @@
 //
 // A command also carries `cds`, the `cd` commands that come before it, and `text`, the
 // whole document.
+import * as file from './file.js';
 import * as make from './make.js';
 import * as node from './node.js';
 
-export const tools = { make, node };
+export const tools = { make, node, file };

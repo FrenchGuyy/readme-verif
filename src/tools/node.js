@@ -18,9 +18,18 @@ const LATER = /\bcommands?\s+(?:will\s+)?(?:only\s+)?(?:work|exist|be\s+availabl
 export function parse(text) {
   const commands = /(?<![\w.@\/-])(npm|pnpm|yarn)\s+([^#]*?)(?=\s(?:npm|pnpm|yarn)\s|#|$)/g;
   return [...text.matchAll(commands)]
-    .map((m) => ({ ...parseScript(m[1], m[2].trim().split(/\s+/)), isArgument: /\s--\s+$/.test(text.slice(0, m.index)) }))
+    .map((m) => ({ ...parseScript(m[1], m[2].trim().split(/\s+/)), ...findProgram(text.slice(0, m.index)) }))
     // In `sandbox run -- npm test`, this is only an example of a command.
-    .filter(({ name, noRun, isArgument }) => name && !(noRun && isArgument));
+    .filter(({ name, noRun, isAfterDashes }) => name && !(noRun && isAfterDashes));
+}
+
+/** Tells if a command is given to another program: `watchexec -e js npm run build`. */
+function findProgram(before) {
+  const [program = '', ...words] = before.replace(/^\s*[$>%]\s+/, '').trim().split(/\s+/);
+  return {
+    isAfterDashes: /\s--\s+$/.test(before),
+    isArgument: /^[a-z][\w-]*$/.test(program) && !/^(?:sudo|doas|time|env|nice|npx|dotenv)$/.test(program) && words.some((word) => /^--?[a-z]/.test(word)),
+  };
 }
 
 // The scripts that npm runs without the word "run".
@@ -107,7 +116,7 @@ export function check(item, folder, project) {
     if (submodules(project).length) return null;
     // Or from a folder that the text does not name, such as website/.
     if (project.folders().some((other) => hasScript(other, name, project))) return null;
-    if (LATER.test(item.section.text)) return null;
+    if (LATER.test(item.section.text) || item.isExample) return null;
     return `command "${command}" is mentioned, but there is no package.json`;
   }
 

@@ -69,7 +69,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-      - uses: FrenchGuyy/readme-verif@v0.2.11
+      - uses: FrenchGuyy/readme-verif@v0.2.12
 ```
 
 Mistakes are shown on the lines of the README that need fixing. GitHub only shows the first ones this way, so the page of the run lists them all.
@@ -77,7 +77,7 @@ Mistakes are shown on the lines of the README that need fixing. GitHub only show
 To choose the files or ignore some items, replace the last line with this block. Every option is optional, with one item per line:
 
 ```yaml
-      - uses: FrenchGuyy/readme-verif@v0.2.11
+      - uses: FrenchGuyy/readme-verif@v0.2.12
         with:
           files: |
             README.md
@@ -97,6 +97,7 @@ If your project is not at the root of the repository, add `working-directory` wi
 - **npm without `run`**, for the scripts `test` and `start`, only in a README or in a document about the work on the project, such as `CONTRIBUTING.md`. Other documents often give these commands as an example.
 - **Short forms** with pnpm and yarn, only for common names (`start`, `dev`, `build`, `test`...) or names that contain a colon. Other names may refer to an installed program, so they are not reported.
 - **make targets**, in the same places, compared with the `Makefile`. When a target could come from generated rules or from a file that is not in the repository, nothing is reported.
+- **Files that a command runs**, such as `python scripts/build.py`, `node tools/check.mjs` or `./scripts/install.sh`, in the same places. A file is only reported when its path starts with a folder of the project and no other file of the project has this name. After a `cd` to an unknown folder, or in a skill made for other projects, it may belong to someone else, so nothing is reported.
 - **Files** that links and images point to, and paths in backticks or in `<code>` that start with a folder of the project and end with an extension, even with a line number, such as `src/run.js:12`. Letter case matters, as it does on GitHub. When a missing file seems to have moved, the message suggests its new path, but only if there is one good match. Links to a folder next to the repository, such as `../other-project/README.md`, are reported too, because they do not work on GitHub.
 - **Headings** that links point to, such as `#install` or `guide.md#install`, with the names that GitHub gives them. The pages of a documentation site are left out, because each site generator names headings in its own way.
 

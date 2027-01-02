@@ -69,7 +69,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-      - uses: FrenchGuyy/readme-verif@v0.2.11
+      - uses: FrenchGuyy/readme-verif@v0.2.12
 ```
 
 Mistakes are shown on the lines of the README that need fixing. GitHub only shows the first ones this way, so the page of the run lists them all.
@@ -77,7 +77,7 @@ Mistakes are shown on the lines of the README that need fixing. GitHub only show
 To choose the files or ignore some items, replace the last line with this block. Every option is optional, with one item per line:
 
 ```yaml
-      - uses: FrenchGuyy/readme-verif@v0.2.11
+      - uses: FrenchGuyy/readme-verif@v0.2.12
         with:
           files: |
             README.md
